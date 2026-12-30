@@ -455,8 +455,8 @@
             reorderSongs: 'Open setlist manager to drag songs or sort A–Z.',
             deleteSong: 'Delete the current song and free browser storage.',
             bpmBadge: 'Click to edit song tempo (BPM) for the bar grid.',
-            offsetNudge: 'Nudge audio grid alignment by ±5ms.',
-            offsetBadge: 'Click to enter an exact grid offset (ms).',
+            offsetNudge: 'Nudge audio grid alignment by ±5ms — great for locking the bar grid to your Click track.',
+            offsetBadge: 'Click to enter an exact grid offset (ms) to align the bar grid to your Click track.',
             stopBtn: 'Stop playback and jump back to the start.',
             playBtn: 'Play or pause all unmuted tracks (Space).',
             followBtn: 'Keep the playhead centered while playing.',
@@ -512,8 +512,8 @@
             reorderSongs: '開啟歌單排序視窗，可拖曳排列或一鍵 A–Z 排序。',
             deleteSong: '刪除目前歌曲並釋放瀏覽器儲存空間。',
             bpmBadge: '點擊可修改歌曲速度（BPM），同步更新小節線。',
-            offsetNudge: '微調音軌與小節網格的對齊偏移（±5ms）。',
-            offsetBadge: '點擊可輸入精確的網格偏移毫秒數（ms）。',
+            offsetNudge: '微調音軌與小節網格的對齊偏移（±5ms），用來把網格精準對齊 Click 軌非常好用。',
+            offsetBadge: '點擊可輸入精確的網格偏移毫秒數（ms），用來把網格對齊到 Click 軌上非常方便。',
             stopBtn: '停止播放並回到歌曲開頭。',
             playBtn: '播放或暫停所有未靜音音軌（空白鍵）。',
             followBtn: '播放時自動將播放線保持在畫面中央。',
@@ -1104,6 +1104,7 @@
 
       function renderMixerAndTimeline() {
         const hasSong = !!getCurrentSong();
+        const prevScrollTop = dom.timelineScroll.scrollTop || dom.trackHeaders.scrollTop || 0;
         dom.emptyTimeline.classList.toggle('hidden', hasSong && state.tracks.length > 0);
         dom.playheadLine.classList.toggle('hidden', !hasSong);
 
@@ -1262,6 +1263,8 @@
           dom.waveformRows.appendChild(wrap);
         });
 
+        dom.trackHeaders.scrollTop = prevScrollTop;
+        dom.timelineScroll.scrollTop = prevScrollTop;
         drawTimeline();
       }
 
@@ -2284,6 +2287,20 @@
       dom.startBounceBtn.addEventListener('click', runBounce);
 
       // Ruler scrubbing & zoom
+      let syncingVerticalScroll = false;
+      dom.trackHeaders.addEventListener('scroll', () => {
+        if (syncingVerticalScroll) return;
+        syncingVerticalScroll = true;
+        dom.timelineScroll.scrollTop = dom.trackHeaders.scrollTop;
+        syncingVerticalScroll = false;
+      });
+      dom.timelineScroll.addEventListener('scroll', () => {
+        if (syncingVerticalScroll) return;
+        syncingVerticalScroll = true;
+        dom.trackHeaders.scrollTop = dom.timelineScroll.scrollTop;
+        syncingVerticalScroll = false;
+      });
+
       let rulerDrag = null;
       dom.rulerWrap.addEventListener('mousedown', (e) => {
         const rect = dom.rulerWrap.getBoundingClientRect();
