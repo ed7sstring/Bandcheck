@@ -1,0 +1,2330 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BandCheck Multitrack</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Inter Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- JSZip for .bandcheck.zip bundles -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <!-- lamejs for MP3 encoding -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            surface: {
+              950: '#0a0b0e',
+              900: '#101217',
+              850: '#151820',
+              800: '#1b1f29',
+              700: '#252b38',
+              600: '#343c4e',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #0a0b0e;
+      color: #e5e7eb;
+      font-family: 'Inter', system-ui, sans-serif;
+      user-select: none;
+    }
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #101217; }
+    ::-webkit-scrollbar-thumb { background: #2d3444; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #414b61; }
+
+    /* Compact range sliders for mixer */
+    input[type="range"].mixer-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 4px;
+      background: #2b3242;
+      border-radius: 9999px;
+      outline: none;
+    }
+    input[type="range"].mixer-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 12px;
+      height: 12px;
+      border-radius: 9999px;
+      background: #e5e7eb;
+      cursor: pointer;
+      border: 1px solid #0a0b0e;
+    }
+    input[type="range"].mixer-slider::-moz-range-thumb {
+      width: 12px;
+      height: 12px;
+      border-radius: 9999px;
+      background: #e5e7eb;
+      cursor: pointer;
+      border: 1px solid #0a0b0e;
+    }
+
+    /* Guided tour highlight pulse */
+    .tour-highlight {
+      position: relative;
+      z-index: 45 !important;
+      box-shadow: 0 0 0 2px #38bdf8, 0 0 24px rgba(56, 189, 248, 0.45) !important;
+      border-radius: 8px;
+    }
+
+    @keyframes pulseBorder {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.7); }
+      50% { box-shadow: 0 0 0 6px rgba(56, 189, 248, 0); }
+    }
+    .pulse-warn {
+      animation: pulseBorder 0.6s ease-out 2;
+    }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen overflow-hidden bg-surface-950 text-gray-100">
+
+  <!-- TOP TOOLBAR -->
+  <header id="topHeader" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-surface-900 border-b border-surface-700 shrink-0 z-30">
+    <!-- Zone 1: Brand + Song Selector + BPM + Grid Offset -->
+    <div id="tourZoneSong" class="flex flex-wrap items-center gap-2 min-w-0">
+      <div class="flex items-center gap-2 pr-1">
+        <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center font-bold text-xs text-white shadow">BC</div>
+        <span class="font-semibold text-sm tracking-tight hidden sm:inline">BandCheck</span>
+      </div>
+
+      <!-- Song dropdown & actions -->
+      <div class="flex items-center gap-1 bg-surface-850 border border-surface-700 rounded-lg px-1.5 py-1">
+        <select id="songSelect" data-tip-key="songSelect" class="bg-transparent text-xs sm:text-sm font-medium text-gray-100 outline-none max-w-[140px] sm:max-w-[200px] truncate cursor-pointer">
+          <option value="">No Songs</option>
+        </select>
+        <button id="reorderSongsBtn" data-tip-key="reorderSongs" title="Reorder Songs" class="p-1 text-gray-400 hover:text-white rounded hover:bg-surface-700 transition text-xs leading-none">↕</button>
+        <button id="deleteSongBtn" data-tip-key="deleteSong" title="Delete Song" class="p-1 text-gray-400 hover:text-rose-400 rounded hover:bg-surface-700 transition text-xs leading-none">×</button>
+      </div>
+
+      <!-- BPM badge -->
+      <button id="bpmBadge" data-tip-key="bpmBadge" class="px-2 py-1 rounded-lg bg-surface-850 border border-surface-700 hover:border-sky-500/60 text-xs font-mono text-sky-300 transition">
+        120 BPM
+      </button>
+
+      <!-- Grid Offset Nudge -->
+      <div class="flex items-center bg-surface-850 border border-surface-700 rounded-lg overflow-hidden text-xs font-mono">
+        <button id="offsetMinusBtn" data-tip-key="offsetNudge" class="px-1.5 py-1 hover:bg-surface-700 text-gray-300 transition">−</button>
+        <button id="offsetBadge" data-tip-key="offsetBadge" class="px-2 py-1 hover:bg-surface-700 text-amber-300 border-x border-surface-700 min-w-[54px] text-center transition">0ms</button>
+        <button id="offsetPlusBtn" data-tip-key="offsetNudge" class="px-1.5 py-1 hover:bg-surface-700 text-gray-300 transition">+</button>
+      </div>
+    </div>
+
+    <!-- Zone 2: Transport & Time Readout -->
+    <div class="flex items-center gap-1.5">
+      <button id="stopBtn" data-tip-key="stopBtn" class="w-8 h-8 rounded-lg bg-surface-800 hover:bg-surface-700 border border-surface-700 flex items-center justify-center text-xs transition" title="Stop">
+        ■
+      </button>
+      <button id="playBtn" data-tip-key="playBtn" class="px-3 h-8 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-1.5 shadow transition" title="Play / Pause (Space)">
+        <span id="playIcon">▶</span>
+        <span id="playLabel">Play</span>
+      </button>
+      <div id="timeReadout" class="px-2.5 h-8 rounded-lg bg-surface-950 border border-surface-700 flex items-center font-mono text-xs text-sky-300 min-w-[116px] justify-center">
+        1.1.1 | 00:00.0
+      </div>
+    </div>
+
+    <!-- Zone 3: Follow, Grid, Zoom, Tips, Project Dropdown, Bounce -->
+    <div class="flex flex-wrap items-center gap-1.5">
+      <button id="followBtn" data-tip-key="followBtn" class="px-2.5 py-1.5 rounded-lg bg-sky-600/20 border border-sky-500/50 text-sky-300 text-xs font-medium transition">
+        Follow
+      </button>
+
+      <!-- Grid Subdivision -->
+      <select id="gridSubdivSelect" data-tip-key="gridSubdiv" class="px-2 py-1.5 rounded-lg bg-surface-850 border border-surface-700 text-xs font-mono text-gray-200 outline-none cursor-pointer">
+        <option value="0">Bar</option>
+        <option value="1" selected>1/4</option>
+        <option value="2">1/8</option>
+        <option value="4">1/16</option>
+      </select>
+
+      <!-- Zoom -->
+      <div class="hidden md:flex items-center gap-1.5 bg-surface-850 border border-surface-700 rounded-lg px-2 py-1" data-tip-key="zoomSlider">
+        <span class="text-[11px] text-gray-400">Zoom</span>
+        <input id="zoomSlider" type="range" min="1" max="128" step="0.5" value="2" class="mixer-slider w-20" />
+        <span id="zoomLabel" class="text-[11px] font-mono text-gray-300 w-9 text-right">2x</span>
+      </div>
+
+      <!-- Hover Tips Toggle (Default OFF) -->
+      <button id="tipsToggleBtn" data-tip-key="tipsToggle" class="px-2.5 py-1.5 rounded-lg bg-surface-850 border border-surface-700 text-gray-400 hover:text-white text-xs font-medium transition">
+        Tips
+      </button>
+
+      <!-- Project Dropdown -->
+      <div id="tourZoneProject" class="relative">
+        <button id="projectMenuBtn" data-tip-key="projectMenu" class="px-2.5 py-1.5 rounded-lg bg-surface-800 hover:bg-surface-700 border border-surface-600 text-xs font-medium text-gray-200 flex items-center gap-1 transition">
+          Project <span class="text-[10px]">▾</span>
+        </button>
+        <div id="projectMenu" class="hidden absolute right-0 mt-1.5 w-48 bg-surface-850 border border-surface-700 rounded-xl shadow-2xl py-1 z-50 text-xs">
+          <button id="exportBundleBtn" class="w-full text-left px-3 py-2 hover:bg-surface-700 text-gray-200 flex items-center gap-2 transition">📦 Export Bundle…</button>
+          <button id="importBundleBtn" class="w-full text-left px-3 py-2 hover:bg-surface-700 text-gray-200 flex items-center gap-2 transition">📥 Import Bundle…</button>
+          <div class="my-1 border-t border-surface-700"></div>
+          <button id="openSyncModalBtn" class="w-full text-left px-3 py-2 hover:bg-surface-700 text-gray-200 flex items-center gap-2 transition">☁️ Sync URL…</button>
+          <button id="openTourBtn" class="w-full text-left px-3 py-2 hover:bg-surface-700 text-sky-300 flex items-center gap-2 transition">🧭 Guided Tour…</button>
+        </div>
+      </div>
+
+      <!-- Bounce -->
+      <button id="openBounceModalBtn" data-tip-key="bounceBtn" class="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow transition">
+        Bounce
+      </button>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE -->
+  <div class="flex flex-1 min-h-0 overflow-hidden relative">
+    <!-- Left Mixer Column -->
+    <aside id="tourZoneMixer" class="w-[215px] sm:w-[250px] shrink-0 bg-surface-900 border-r border-surface-700 flex flex-col min-h-0 z-20">
+      <!-- Mixer Header -->
+      <div class="h-9 shrink-0 px-2.5 flex items-center justify-between border-b border-surface-700 bg-surface-850">
+        <span class="text-xs font-semibold uppercase tracking-wider text-gray-400">Tracks</span>
+        <div class="relative">
+          <button id="mixerMenuBtn" data-tip-key="mixerMenu" class="px-2 py-0.5 rounded-md bg-surface-700 hover:bg-surface-600 text-xs font-semibold text-gray-200 flex items-center gap-1 transition">
+            + <span class="text-[10px]">▾</span>
+          </button>
+          <div id="mixerMenu" class="hidden absolute right-0 mt-1 w-40 bg-surface-850 border border-surface-700 rounded-xl shadow-2xl py-1 z-50 text-xs">
+            <button id="addTrackBtn" class="w-full text-left px-3 py-2 hover:bg-surface-700 text-gray-200 transition">+ Add Track</button>
+            <button id="openStemsModalBtn" class="w-full text-left px-3 py-2 hover:bg-surface-700 text-gray-200 transition">Load Stems…</button>
+          </div>
+        </div>
+      </div>
+      <!-- Scrollable Track Headers -->
+      <div id="trackHeaders" class="flex-1 overflow-y-auto overflow-x-hidden divide-y divide-surface-800"></div>
+    </aside>
+
+    <!-- Right Timeline Area -->
+    <main id="tourZoneTimeline" class="flex-1 flex flex-col min-w-0 min-h-0 bg-surface-950 relative overflow-hidden">
+      <!-- Bar Ruler -->
+      <div class="h-9 shrink-0 bg-surface-850 border-b border-surface-700 relative overflow-hidden cursor-ew-resize" id="rulerWrap" data-tip-key="ruler">
+        <canvas id="rulerCanvas" class="block w-full h-full"></canvas>
+      </div>
+
+      <!-- Waveform Tracks Viewport -->
+      <div id="timelineScroll" class="flex-1 overflow-y-auto overflow-x-hidden relative bg-surface-950">
+        <div id="waveformRows" class="relative w-full"></div>
+        <!-- Playhead Line -->
+        <div id="playheadLine" class="pointer-events-none absolute top-0 bottom-0 w-[2px] bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.85)] z-10 hidden"></div>
+        <!-- Empty State -->
+        <div id="emptyTimeline" class="absolute inset-0 flex flex-col items-center justify-center text-center p-6 pointer-events-none">
+          <div class="text-4xl mb-3 opacity-60">🎛️</div>
+          <p class="text-sm font-medium text-gray-300">Drag song folders, audio stems, or a <code class="text-sky-300">.bandcheck.zip</code> bundle here</p>
+          <p class="text-xs text-gray-500 mt-1">All data stays locally in your browser (IndexedDB) — works offline</p>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- STATUS BAR -->
+  <footer class="h-6 shrink-0 px-3 bg-surface-900 border-t border-surface-700 flex items-center justify-between text-[11px] text-gray-400">
+    <span id="statusText">Ready — Local IndexedDB</span>
+    <span class="hidden sm:inline font-mono">Space: Play/Pause · Drag ruler: Scrub/Zoom</span>
+  </footer>
+
+  <!-- Hidden file inputs -->
+  <input id="importBundleInput" type="file" accept=".zip,.bandcheck.zip" class="hidden" />
+
+  <!-- DRAG & DROP OVERLAY -->
+  <div id="dropOverlay" class="hidden fixed inset-0 bg-sky-950/80 backdrop-blur-sm border-4 border-dashed border-sky-400 z-50 flex flex-col items-center justify-center text-center p-6 pointer-events-none">
+    <div class="text-5xl mb-4">📂</div>
+    <h2 class="text-xl font-bold text-white">Drop Song Folders, Audio Files, or .bandcheck.zip</h2>
+    <p class="text-sm text-sky-200 mt-2">Multiple folders will be imported as separate songs automatically.</p>
+  </div>
+
+  <!-- HOVER TIPS TOOLTIP -->
+  <div id="hoverTipBox" class="hidden fixed z-[100] max-w-[260px] px-3 py-2 rounded-lg bg-surface-850/95 border border-sky-500/50 text-xs text-gray-100 shadow-2xl pointer-events-none leading-relaxed"></div>
+
+  <!-- WELCOME MODAL (Startup on Blank Project) -->
+  <div id="welcomeModal" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-[60] flex items-center justify-center p-4">
+    <div id="welcomeCard" class="w-full max-w-md bg-surface-900 border border-surface-700 rounded-2xl shadow-2xl p-6 transition">
+      <div class="flex items-start justify-between gap-3 mb-4">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center font-bold text-sm text-white">BC</div>
+          <h2 id="welcomeTitle" class="text-lg font-bold text-white">Welcome to BandCheck</h2>
+        </div>
+        <button id="welcomeLangBtn" class="px-2.5 py-1 rounded-lg bg-surface-800 hover:bg-surface-700 border border-surface-600 text-xs font-semibold text-sky-300 transition">
+          繁中
+        </button>
+      </div>
+      <p id="welcomeBody" class="text-sm text-gray-300 leading-relaxed mb-4"></p>
+      <div class="p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs text-sky-200 leading-relaxed mb-5">
+        <div id="welcomeTipTitle" class="font-semibold text-sky-300 mb-1"></div>
+        <div id="welcomeTipBody"></div>
+      </div>
+      <div class="flex flex-col sm:flex-row gap-2.5">
+        <button id="startTourBtn" class="flex-1 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold shadow transition">
+          Start Guided Tour
+        </button>
+        <button id="skipWelcomeBtn" class="flex-1 px-4 py-2.5 rounded-xl bg-surface-800 hover:bg-surface-700 border border-surface-600 text-gray-200 text-sm font-medium transition">
+          Drag Folder or Bundle to Begin
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GUIDED TOUR FLOATING CARD -->
+  <div id="tourCard" class="hidden fixed bottom-10 right-4 w-[calc(100%-2rem)] max-w-sm bg-surface-900 border border-sky-500/60 rounded-2xl shadow-2xl p-4 z-[70]">
+    <div class="flex items-center justify-between mb-2">
+      <span id="tourStepCount" class="text-[11px] font-mono font-semibold text-sky-400">1 / 5</span>
+      <div class="flex items-center gap-1.5">
+        <button id="tourLangBtn" class="px-2 py-0.5 rounded bg-surface-800 hover:bg-surface-700 text-[11px] text-sky-300 border border-surface-700">繁中</button>
+        <button id="closeTourBtn" class="w-6 h-6 rounded hover:bg-surface-700 text-gray-400 hover:text-white flex items-center justify-center text-sm leading-none">×</button>
+      </div>
+    </div>
+    <h3 id="tourStepTitle" class="text-sm font-bold text-white mb-1.5"></h3>
+    <div id="tourStepBody" class="text-xs text-gray-300 leading-relaxed mb-4"></div>
+    <div class="flex items-center justify-between gap-2">
+      <button id="tourBackBtn" class="px-3 py-1.5 rounded-lg bg-surface-800 hover:bg-surface-700 text-xs text-gray-200 disabled:opacity-40 transition">Back</button>
+      <button id="tourNextBtn" class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition">Next</button>
+    </div>
+  </div>
+
+  <!-- LOAD STEMS MODAL -->
+  <div id="stemsModal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-surface-900 border border-surface-700 rounded-2xl shadow-2xl p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-sm font-bold text-white">Load Stems</h3>
+        <button id="closeStemsModal" class="w-7 h-7 rounded-lg hover:bg-surface-800 text-gray-400 hover:text-white">×</button>
+      </div>
+      <p class="text-xs text-gray-400 mb-3">Assign local audio files to individual tracks in the current song.</p>
+      <div id="stemUploadList" class="max-h-72 overflow-y-auto space-y-2 pr-1"></div>
+    </div>
+  </div>
+
+  <!-- SYNC MODAL -->
+  <div id="syncModal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-surface-900 border border-surface-700 rounded-2xl shadow-2xl p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-sm font-bold text-white">Sync Remote songs.json</h3>
+        <button id="closeSyncModal" class="w-7 h-7 rounded-lg hover:bg-surface-800 text-gray-400 hover:text-white">×</button>
+      </div>
+      <p class="text-xs text-gray-400 mb-3">Enter a hosted <code class="text-sky-300">songs.json</code> manifest URL to sync songs into this browser.</p>
+      <input id="manifestUrlInput" type="url" placeholder="https://example.com/songs.json" class="w-full px-3 py-2 rounded-lg bg-surface-950 border border-surface-700 text-xs text-white outline-none focus:border-sky-500 mb-4" />
+      <div class="flex justify-end gap-2">
+        <button id="cancelSyncModal" class="px-3 py-1.5 rounded-lg bg-surface-800 hover:bg-surface-700 text-xs text-gray-200">Cancel</button>
+        <button id="confirmSyncBtn" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white">Sync</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- REORDER SONGS MODAL -->
+  <div id="reorderSongsModal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="w-full max-w-sm bg-surface-900 border border-surface-700 rounded-2xl shadow-2xl p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-sm font-bold text-white">Reorder Songs</h3>
+        <button id="closeReorderSongsModal" class="w-7 h-7 rounded-lg hover:bg-surface-800 text-gray-400 hover:text-white">×</button>
+      </div>
+      <div class="flex justify-between items-center mb-2">
+        <span class="text-xs text-gray-400">Drag rows to customize setlist order</span>
+        <button id="sortSongsAZBtn" class="px-2 py-1 rounded bg-surface-800 hover:bg-surface-700 text-[11px] text-sky-300">Sort A–Z</button>
+      </div>
+      <div id="reorderSongsList" class="max-h-72 overflow-y-auto space-y-1.5"></div>
+    </div>
+  </div>
+
+  <!-- BOUNCE MODAL -->
+  <div id="bounceModal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-surface-900 border border-surface-700 rounded-2xl shadow-2xl p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-sm font-bold text-white">Bounce Current Mix</h3>
+        <button id="closeBounceModal" class="w-7 h-7 rounded-lg hover:bg-surface-800 text-gray-400 hover:text-white">×</button>
+      </div>
+      <p class="text-xs text-gray-400 mb-4">Renders all audible tracks respecting Mute, Solo, Volume, and Pan.</p>
+      <div class="grid grid-cols-2 gap-3 mb-4 text-xs">
+        <label class="flex flex-col gap-1">
+          <span class="text-gray-400">Format</span>
+          <select id="bounceFormat" class="bg-surface-950 border border-surface-700 rounded-lg px-2.5 py-2 text-white outline-none">
+            <option value="mp3">MP3</option>
+            <option value="wav">WAV</option>
+          </select>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-gray-400">Quality</span>
+          <select id="bounceQuality" class="bg-surface-950 border border-surface-700 rounded-lg px-2.5 py-2 text-white outline-none">
+            <option value="128">128 kbps (Portable)</option>
+            <option value="192" selected>192 kbps (Balanced)</option>
+            <option value="320">320 kbps (High)</option>
+          </select>
+        </label>
+      </div>
+      <div id="bounceProgressWrap" class="hidden mb-4">
+        <div class="flex justify-between text-[11px] text-gray-300 mb-1">
+          <span id="bounceProgressLabel">Rendering…</span>
+          <span id="bounceProgressPct">0%</span>
+        </div>
+        <div class="w-full h-2 rounded-full bg-surface-800 overflow-hidden">
+          <div id="bounceProgressBar" class="h-full bg-indigo-500 transition-all duration-150" style="width:0%"></div>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button id="cancelBounceBtn" class="px-3 py-1.5 rounded-lg bg-surface-800 hover:bg-surface-700 text-xs text-gray-200">Close</button>
+        <button id="startBounceBtn" class="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">Bounce & Download</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- IMPORT PROGRESS MODAL -->
+  <div id="importProgressModal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm z-[80] flex items-center justify-center p-4">
+    <div class="w-full max-w-sm bg-surface-900 border border-surface-700 rounded-2xl shadow-2xl p-5">
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="text-sm font-bold text-white">Importing…</h3>
+        <button id="cancelImportBtn" class="px-2.5 py-1 rounded-lg bg-surface-800 hover:bg-rose-600/80 text-[11px] font-medium text-gray-200 hover:text-white transition">Cancel</button>
+      </div>
+      <div class="flex justify-between text-[11px] text-gray-300 mb-1.5">
+        <span id="importProgressLabel" class="truncate pr-2">Preparing…</span>
+        <span id="importProgressPct" class="font-mono shrink-0">0%</span>
+      </div>
+      <div class="w-full h-2 rounded-full bg-surface-800 overflow-hidden">
+        <div id="importProgressBar" class="h-full bg-sky-500 transition-all duration-150" style="width:0%"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- GENERIC INPUT MODAL -->
+  <div id="inputModal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm z-[75] flex items-center justify-center p-4">
+    <div class="w-full max-w-xs bg-surface-900 border border-surface-700 rounded-2xl shadow-2xl p-5">
+      <h3 id="inputModalTitle" class="text-sm font-bold text-white mb-2">Edit Value</h3>
+      <input id="inputModalField" type="text" class="w-full px-3 py-2 rounded-lg bg-surface-950 border border-surface-700 text-sm text-white outline-none focus:border-sky-500 mb-4" />
+      <div class="flex justify-end gap-2">
+        <button id="inputModalCancel" class="px-3 py-1.5 rounded-lg bg-surface-800 hover:bg-surface-700 text-xs text-gray-200">Cancel</button>
+        <button id="inputModalConfirm" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // ============================================================
+      // 1. CONSTANTS & I18N
+      // ============================================================
+      const DB_NAME = 'bandcheck_local_v1';
+      const DB_VERSION = 1;
+      const TRACK_HEIGHT = 76;
+      const TRACK_COLORS = [
+        '#38bdf8', '#f43f5e', '#f59e0b', '#a855f7',
+        '#10b981', '#ec4899', '#6366f1', '#14b8a6',
+        '#eab308', '#fb7185', '#60a5fa', '#84cc16'
+      ];
+      const KNOWN_TRACKS = [
+        { name: 'Click', keys: ['click', 'clk', 'metro'] },
+        { name: 'Kick', keys: ['kick', 'bd'] },
+        { name: 'Snare', keys: ['snare', 'snr', 'sd'] },
+        { name: 'Toms & Cymbals', keys: ['toms', 'cymbal', 'oh', 'overhead', 'drum'] },
+        { name: 'Bass', keys: ['bass', 'bs'] },
+        { name: 'EG', keys: ['eg1', ' eg', 'eg.', 'guitar', 'gtr'] },
+        { name: 'EG2', keys: ['eg2', 'gtr2'] },
+        { name: 'PGM', keys: ['pgm', 'synth', 'keys', 'pad', 'seq'] },
+        { name: 'Vox', keys: ['vox', 'vocal', 'voice', 'lead'] },
+        { name: 'Guests', keys: ['guest'] },
+        { name: 'FOH FX', keys: ['fx', 'foh'] }
+      ];
+
+      const I18N = {
+        en: {
+          welcomeTitle: 'Welcome to BandCheck',
+          welcomeBody: 'Drag a <strong>song folder</strong> (or audio stems) right into the window to begin — everything is saved locally in your browser (IndexedDB) and works offline. Or take a 1-minute guided tour for importing and performance tips.',
+          welcomeTipTitle: 'Pro Tip',
+          welcomeTipBody: 'Naming folders like <code>S01_SongName_132BPM</code> auto-fills the title and BPM. When your folders follow this naming logic, you can drag in <strong>multiple song folders at once</strong>! Prefer MP3/M4A to save phone storage.',
+          startTour: 'Start Guided Tour',
+          skipWelcome: 'Drag Folder or Bundle to Begin',
+          back: 'Back',
+          next: 'Next',
+          finish: 'Finish',
+          toggleLabel: '繁中',
+          tips: {
+            songSelect: 'Switch between local songs saved in IndexedDB.',
+            reorderSongs: 'Open setlist manager to drag songs or sort A–Z.',
+            deleteSong: 'Delete the current song and free browser storage.',
+            bpmBadge: 'Click to edit song tempo (BPM) for the bar grid.',
+            offsetNudge: 'Nudge audio grid alignment by ±5ms.',
+            offsetBadge: 'Click to enter an exact grid offset (ms).',
+            stopBtn: 'Stop playback and jump back to the start.',
+            playBtn: 'Play or pause all unmuted tracks (Space).',
+            followBtn: 'Keep the playhead centered while playing.',
+            gridSubdiv: 'Choose timeline grid subdivision (Bar / 1/4 / 1/8 / 1/16).',
+            zoomSlider: 'Zoom timeline from 1x up to 128x anchored at playhead.',
+            tipsToggle: 'Toggle hover help tooltips on/off.',
+            projectMenu: 'Export/Import .bandcheck.zip bundles, Sync URL, or Guided Tour.',
+            bounceBtn: 'Render current audible mix to WAV or MP3.',
+            mixerMenu: 'Add a blank track or manually load stems.',
+            ruler: 'Click to seek; drag horizontally to scrub or vertically to zoom.'
+          },
+          tourSteps: [
+            {
+              target: '#tourZoneSong',
+              title: 'Song Selector, BPM & Grid Offset',
+              body: 'Switch songs, reorder your setlist with <strong>↕</strong>, edit BPM, and nudge the audio grid by <strong>±5ms</strong> so the bars lock tightly to the waveform.'
+            },
+            {
+              target: '#tourZoneTimeline',
+              title: 'Best Practice for Importing',
+              body: 'Name folders like <code>S01_SongName_132BPM</code> to auto-detect title and BPM. If your prep follows this logic, you can select and drag <strong>multiple song folders at once</strong> for batch import! MP3/M4A keeps IndexedDB fast and light.'
+            },
+            {
+              target: '#tourZoneMixer',
+              title: 'Mixer Controls & Ordering',
+              body: 'Use <strong>M</strong> / <strong>S</strong>, fader (with live <strong>dB</strong> readout), and <strong>Pan</strong>. Drag the <strong>⋮⋮</strong> handle on any track to reorder. Use <strong>+ ▾</strong> to add tracks or load stems manually.'
+            },
+            {
+              target: '#tourZoneTimeline',
+              title: 'Timeline, Playhead & Zoom',
+              body: 'Drag the bar ruler left/right to scrub, or up/down to zoom up to <strong>128x</strong>. Press <strong>Space</strong> to play/pause, and enable <strong>Follow</strong> to keep the playhead centered.'
+            },
+            {
+              target: '#tourZoneProject',
+              title: 'Share Bundles & Bounce',
+              body: 'Open <strong>Project ▾</strong> to export a single <code>.bandcheck.zip</code> file for bandmates (zero server needed), or click <strong>Bounce</strong> to download a custom-quality WAV/MP3 mix.'
+            }
+          ]
+        },
+        zh: {
+          welcomeTitle: '歡迎使用 BandCheck',
+          welcomeBody: '你可以直接<strong>拖曳歌曲資料夾</strong>（或分軌音檔）進視窗開始使用——所有資料與音檔都會儲存在瀏覽器本機（IndexedDB），離線也能隨時播放。或是花 1 分鐘跟著導覽了解匯入與效能最佳實踐。',
+          welcomeTipTitle: '小提示',
+          welcomeTipBody: '資料夾命名為 <code>S01_歌名_132BPM</code> 會自動帶入歌名與 BPM。只要前置作業符合這個邏輯，就可以一次拖曳<strong>多個歌曲資料夾</strong>批次匯入！建議使用 MP3/M4A 檔案以節省手機空間。',
+          startTour: '開始使用導覽',
+          skipWelcome: '拖曳資料夾或 bundle 開始',
+          back: '上一步',
+          next: '下一步',
+          finish: '完成',
+          toggleLabel: 'EN',
+          tips: {
+            songSelect: '切換儲存在瀏覽器本機（IndexedDB）的歌曲。',
+            reorderSongs: '開啟歌單排序視窗，可拖曳排列或一鍵 A–Z 排序。',
+            deleteSong: '刪除目前歌曲並釋放瀏覽器儲存空間。',
+            bpmBadge: '點擊可修改歌曲速度（BPM），同步更新小節線。',
+            offsetNudge: '微調音軌與小節網格的對齊偏移（±5ms）。',
+            offsetBadge: '點擊可輸入精確的網格偏移毫秒數（ms）。',
+            stopBtn: '停止播放並回到歌曲開頭。',
+            playBtn: '播放或暫停所有未靜音音軌（空白鍵）。',
+            followBtn: '播放時自動將播放線保持在畫面中央。',
+            gridSubdiv: '切換時間軸網格細分（Bar / 1/4 / 1/8 / 1/16）。',
+            zoomSlider: '縮放時間軸（1x～128x），以播放線為錨點縮放。',
+            tipsToggle: '開啟或關閉滑鼠懸停提示說明。',
+            projectMenu: '匯出／匯入 .bandcheck.zip 專案包、同步 URL 或重看導覽。',
+            bounceBtn: '將目前的混音結果匯出下載為 WAV 或 MP3。',
+            mixerMenu: '新增空白音軌，或手動載入分軌音檔。',
+            ruler: '點擊跳轉播放位置；左右拖曳平移、上下拖曳縮放。'
+          },
+          tourSteps: [
+            {
+              target: '#tourZoneSong',
+              title: '歌單切換、BPM 與網格偏移',
+              body: '在這裡切換歌曲、用 <strong>↕</strong> 自訂歌單順序、點擊修改 <strong>BPM</strong>，也能用 <strong>− / +</strong> 微調 <strong>±5ms</strong> 讓小節線精準貼齊波形。'
+            },
+            {
+              target: '#tourZoneTimeline',
+              title: '匯入最佳實踐',
+              body: '將資料夾命名為 <code>S01_歌名_132BPM</code> 會自動抓歌名與 BPM。只要前置作業符合這個邏輯，就可以<strong>一次選取很多首歌的資料夾</strong>直接拖曳進來批次匯入！建議優先使用 MP3/M4A 提升效能並節省空間。'
+            },
+            {
+              target: '#tourZoneMixer',
+              title: '混音器操作與排序',
+              body: '每軌皆支援 <strong>M</strong> / <strong>S</strong>、音量推桿（含即時 <strong>dB</strong> 顯示）與 <strong>Pan</strong>。按住左側 <strong>⋮⋮</strong> 把手可上下拖曳排序，按 <strong>+ ▾</strong> 可新增軌道或手動載入分軌。'
+            },
+            {
+              target: '#tourZoneTimeline',
+              title: '時間軸、播放線與縮放',
+              body: '在上方小節尺左右拖曳可平移、上下拖曳最高可縮放 <strong>128x</strong>。按 <strong>空白鍵</strong> 播放／暫停，開啟 <strong>Follow</strong> 播放時會自動置中播放線。'
+            },
+            {
+              target: '#tourZoneProject',
+              title: '專案分享與混音輸出',
+              body: '點 <strong>Project ▾</strong> 可匯出單一 <code>.bandcheck.zip</code> 專案包分享給團員（免架伺服器）；點 <strong>Bounce</strong> 可自訂音質匯出 WAV 或 MP3 混音檔。'
+            }
+          ]
+        }
+      };
+
+      // ============================================================
+      // 2. INDEXEDDB HELPERS
+      // ============================================================
+      let dbPromise = null;
+      function openDB() {
+        if (dbPromise) return dbPromise;
+        dbPromise = new Promise((resolve, reject) => {
+          const req = indexedDB.open(DB_NAME, DB_VERSION);
+          req.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains('songs')) {
+              db.createObjectStore('songs', { keyPath: 'id' });
+            }
+            if (!db.objectStoreNames.contains('stems')) {
+              db.createObjectStore('stems', { keyPath: 'key' });
+            }
+            if (!db.objectStoreNames.contains('meta')) {
+              db.createObjectStore('meta', { keyPath: 'id' });
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+        return dbPromise;
+      }
+
+      async function dbGetAll(storeName) {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const req = tx.objectStore(storeName).getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+        });
+      }
+
+      async function dbGet(storeName, key) {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const req = tx.objectStore(storeName).get(key);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => reject(req.error);
+        });
+      }
+
+      async function dbPut(storeName, value) {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).put(value);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+
+      async function dbDelete(storeName, key) {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).delete(key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+
+      const stemKey = (songId, trackId) => `${songId}::${trackId}`;
+
+      // ============================================================
+      // 3. STATE & DOM REFERENCES
+      // ============================================================
+      const state = {
+        songs: [],
+        songOrder: [],
+        currentSongId: null,
+        tracks: [], // { id, name, color, volume, pan, mute, solo, buffer, peaks, remoteUrl }
+        isPlaying: false,
+        playheadSec: 0,
+        playStartCtxTime: 0,
+        playStartOffsetSec: 0,
+        activeSources: [],
+        zoom: 2,
+        scrollX: 0,
+        follow: true,
+        gridSubdiv: 1, // 0=Bar only, 1=1/4 (beat), 2=1/8, 4=1/16
+        durationSec: 120,
+        lang: localStorage.getItem('bandcheck_lang') || 'zh',
+        hoverTipsEnabled: false, // Default OFF
+        tourActive: false,
+        tourStep: 0,
+        usingDemoSong: false,
+        dragTrackIndex: null,
+        dragSongId: null
+      };
+
+      // Cache decoded tracks in memory (LRU-style) so switching back to a song is instant
+      const MAX_CACHED_SONGS = 5;
+      const decodedSongCache = new Map(); // songId -> { tracks, durationSec }
+
+      let audioCtx = null;
+      function getAudioCtx() {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        return audioCtx;
+      }
+
+      const dom = {
+        songSelect: document.getElementById('songSelect'),
+        reorderSongsBtn: document.getElementById('reorderSongsBtn'),
+        deleteSongBtn: document.getElementById('deleteSongBtn'),
+        bpmBadge: document.getElementById('bpmBadge'),
+        offsetMinusBtn: document.getElementById('offsetMinusBtn'),
+        offsetBadge: document.getElementById('offsetBadge'),
+        offsetPlusBtn: document.getElementById('offsetPlusBtn'),
+        stopBtn: document.getElementById('stopBtn'),
+        playBtn: document.getElementById('playBtn'),
+        playIcon: document.getElementById('playIcon'),
+        playLabel: document.getElementById('playLabel'),
+        timeReadout: document.getElementById('timeReadout'),
+        followBtn: document.getElementById('followBtn'),
+        gridSubdivSelect: document.getElementById('gridSubdivSelect'),
+        zoomSlider: document.getElementById('zoomSlider'),
+        zoomLabel: document.getElementById('zoomLabel'),
+        tipsToggleBtn: document.getElementById('tipsToggleBtn'),
+        projectMenuBtn: document.getElementById('projectMenuBtn'),
+        projectMenu: document.getElementById('projectMenu'),
+        exportBundleBtn: document.getElementById('exportBundleBtn'),
+        importBundleBtn: document.getElementById('importBundleBtn'),
+        importBundleInput: document.getElementById('importBundleInput'),
+        openSyncModalBtn: document.getElementById('openSyncModalBtn'),
+        openTourBtn: document.getElementById('openTourBtn'),
+        openBounceModalBtn: document.getElementById('openBounceModalBtn'),
+        mixerMenuBtn: document.getElementById('mixerMenuBtn'),
+        mixerMenu: document.getElementById('mixerMenu'),
+        addTrackBtn: document.getElementById('addTrackBtn'),
+        openStemsModalBtn: document.getElementById('openStemsModalBtn'),
+        trackHeaders: document.getElementById('trackHeaders'),
+        rulerWrap: document.getElementById('rulerWrap'),
+        rulerCanvas: document.getElementById('rulerCanvas'),
+        timelineScroll: document.getElementById('timelineScroll'),
+        waveformRows: document.getElementById('waveformRows'),
+        playheadLine: document.getElementById('playheadLine'),
+        emptyTimeline: document.getElementById('emptyTimeline'),
+        statusText: document.getElementById('statusText'),
+        dropOverlay: document.getElementById('dropOverlay'),
+        hoverTipBox: document.getElementById('hoverTipBox'),
+        welcomeModal: document.getElementById('welcomeModal'),
+        welcomeCard: document.getElementById('welcomeCard'),
+        welcomeTitle: document.getElementById('welcomeTitle'),
+        welcomeBody: document.getElementById('welcomeBody'),
+        welcomeTipTitle: document.getElementById('welcomeTipTitle'),
+        welcomeTipBody: document.getElementById('welcomeTipBody'),
+        welcomeLangBtn: document.getElementById('welcomeLangBtn'),
+        startTourBtn: document.getElementById('startTourBtn'),
+        skipWelcomeBtn: document.getElementById('skipWelcomeBtn'),
+        tourCard: document.getElementById('tourCard'),
+        tourStepCount: document.getElementById('tourStepCount'),
+        tourStepTitle: document.getElementById('tourStepTitle'),
+        tourStepBody: document.getElementById('tourStepBody'),
+        tourLangBtn: document.getElementById('tourLangBtn'),
+        closeTourBtn: document.getElementById('closeTourBtn'),
+        tourBackBtn: document.getElementById('tourBackBtn'),
+        tourNextBtn: document.getElementById('tourNextBtn'),
+        stemsModal: document.getElementById('stemsModal'),
+        closeStemsModal: document.getElementById('closeStemsModal'),
+        stemUploadList: document.getElementById('stemUploadList'),
+        syncModal: document.getElementById('syncModal'),
+        closeSyncModal: document.getElementById('closeSyncModal'),
+        manifestUrlInput: document.getElementById('manifestUrlInput'),
+        cancelSyncModal: document.getElementById('cancelSyncModal'),
+        confirmSyncBtn: document.getElementById('confirmSyncBtn'),
+        reorderSongsModal: document.getElementById('reorderSongsModal'),
+        closeReorderSongsModal: document.getElementById('closeReorderSongsModal'),
+        sortSongsAZBtn: document.getElementById('sortSongsAZBtn'),
+        reorderSongsList: document.getElementById('reorderSongsList'),
+        bounceModal: document.getElementById('bounceModal'),
+        closeBounceModal: document.getElementById('closeBounceModal'),
+        bounceFormat: document.getElementById('bounceFormat'),
+        bounceQuality: document.getElementById('bounceQuality'),
+        bounceProgressWrap: document.getElementById('bounceProgressWrap'),
+        bounceProgressLabel: document.getElementById('bounceProgressLabel'),
+        bounceProgressPct: document.getElementById('bounceProgressPct'),
+        bounceProgressBar: document.getElementById('bounceProgressBar'),
+        cancelBounceBtn: document.getElementById('cancelBounceBtn'),
+        startBounceBtn: document.getElementById('startBounceBtn'),
+        importProgressModal: document.getElementById('importProgressModal'),
+        importProgressLabel: document.getElementById('importProgressLabel'),
+        importProgressPct: document.getElementById('importProgressPct'),
+        importProgressBar: document.getElementById('importProgressBar'),
+        cancelImportBtn: document.getElementById('cancelImportBtn'),
+        inputModal: document.getElementById('inputModal'),
+        inputModalTitle: document.getElementById('inputModalTitle'),
+        inputModalField: document.getElementById('inputModalField'),
+        inputModalCancel: document.getElementById('inputModalCancel'),
+        inputModalConfirm: document.getElementById('inputModalConfirm')
+      };
+
+      // ============================================================
+      // 4. UTILITIES
+      // ============================================================
+      const setStatus = (msg) => { dom.statusText.textContent = msg; };
+      const uid = (prefix = 'id') => `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
+      function formatDb(linear) {
+        if (linear <= 0.001) return '-∞';
+        const db = 20 * Math.log10(linear);
+        return (db >= 0 ? '+' : '') + db.toFixed(1);
+      }
+
+      function formatTime(sec) {
+        const s = Math.max(0, sec);
+        const mins = Math.floor(s / 60);
+        const rem = (s % 60).toFixed(1).padStart(4, '0');
+        return `${String(mins).padStart(2, '0')}:${rem}`;
+      }
+
+      function getCurrentSong() {
+        return state.songs.find((s) => s.id === state.currentSongId) || null;
+      }
+
+      function getSortedSongs() {
+        if (state.songOrder.length > 0) {
+          const map = new Map(state.songs.map((s) => [s.id, s]));
+          const ordered = state.songOrder.map((id) => map.get(id)).filter(Boolean);
+          const remaining = state.songs.filter((s) => !state.songOrder.includes(s.id));
+          return [...ordered, ...remaining];
+        }
+        return [...state.songs].sort((a, b) =>
+          (a.title || '').localeCompare(b.title || '', undefined, { numeric: true, sensitivity: 'base' })
+        );
+      }
+
+      function parseFolderMeta(folderName) {
+        const clean = (folderName || 'Imported Song').trim();
+        const bpmMatch = clean.match(/(\d{2,3})\s*BPM/i);
+        const bpm = bpmMatch ? Math.min(300, Math.max(40, parseInt(bpmMatch[1], 10))) : 120;
+        const title = clean
+          .replace(/[_-]?\d{2,3}\s*BPM/i, '')
+          .replace(/[_]+/g, ' ')
+          .trim() || clean;
+        return { title, bpm };
+      }
+
+      function matchTrackName(filename) {
+        const lower = filename.toLowerCase();
+        for (const t of KNOWN_TRACKS) {
+          if (t.keys.some((k) => lower.includes(k))) return t.name;
+        }
+        return filename
+          .replace(/\.(mp3|wav|m4a|ogg|flac|aac)$/i, '')
+          .replace(/^S\d+\s*[_-]?\s*/i, '')
+          .trim() || 'Track';
+      }
+
+      function computePeaks(audioBuffer, buckets = 2048) {
+        const ch = audioBuffer.getChannelData(0);
+        const blockSize = Math.max(1, Math.floor(ch.length / buckets));
+        const peaks = new Float32Array(buckets);
+        for (let i = 0; i < buckets; i++) {
+          let max = 0;
+          const start = i * blockSize;
+          const end = Math.min(ch.length, start + blockSize);
+          for (let j = start; j < end; j++) {
+            const v = Math.abs(ch[j]);
+            if (v > max) max = v;
+          }
+          peaks[i] = max;
+        }
+        return peaks;
+      }
+
+      let importCancelled = false;
+      function setImportProgress(visible, label = '', pct = 0, showCancel = true) {
+        dom.importProgressModal.classList.toggle('hidden', !visible);
+        if (visible) {
+          dom.importProgressLabel.textContent = label;
+          dom.importProgressPct.textContent = `${Math.round(pct)}%`;
+          dom.importProgressBar.style.width = `${Math.min(100, Math.max(0, pct))}%`;
+          if (dom.cancelImportBtn) dom.cancelImportBtn.classList.toggle('hidden', !showCancel);
+        } else {
+          importCancelled = false;
+        }
+      }
+      dom.cancelImportBtn.addEventListener('click', () => {
+        importCancelled = true;
+        dom.importProgressLabel.textContent = 'Cancelling…';
+        dom.cancelImportBtn.disabled = true;
+        setTimeout(() => { dom.cancelImportBtn.disabled = false; }, 1500);
+      });
+
+      let inputModalResolver = null;
+      function openInputModal(title, initialValue = '') {
+        dom.inputModalTitle.textContent = title;
+        dom.inputModalField.value = initialValue;
+        dom.inputModal.classList.remove('hidden');
+        dom.inputModalField.focus();
+        dom.inputModalField.select();
+        return new Promise((resolve) => {
+          inputModalResolver = resolve;
+        });
+      }
+      const closeInputModal = (val) => {
+        dom.inputModal.classList.add('hidden');
+        if (inputModalResolver) {
+          inputModalResolver(val);
+          inputModalResolver = null;
+        }
+      };
+      dom.inputModalCancel.addEventListener('click', () => closeInputModal(null));
+      dom.inputModalConfirm.addEventListener('click', () => closeInputModal(dom.inputModalField.value));
+      dom.inputModalField.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') closeInputModal(dom.inputModalField.value);
+        if (e.key === 'Escape') closeInputModal(null);
+      });
+
+      // ============================================================
+      // 5. PERSISTENCE
+      // ============================================================
+      async function persistSongOrder() {
+        await dbPut('meta', { id: 'songOrder', order: state.songOrder });
+      }
+
+      async function persistSongMeta() {
+        const song = getCurrentSong();
+        if (!song || state.usingDemoSong) return;
+        const trackMeta = state.tracks.map((t) => ({
+          id: t.id,
+          name: t.name,
+          color: t.color,
+          volume: t.volume,
+          pan: t.pan,
+          mute: !!t.mute,
+          solo: !!t.solo,
+          remoteUrl: t.remoteUrl || null
+        }));
+        song.trackMeta = trackMeta;
+        await dbPut('songs', {
+          id: song.id,
+          title: song.title,
+          bpm: song.bpm,
+          offsetMs: song.offsetMs || 0,
+          trackMeta
+        });
+      }
+
+      async function loadFromIndexedDB() {
+        const [songs, orderRec] = await Promise.all([
+          dbGetAll('songs'),
+          dbGet('meta', 'songOrder')
+        ]);
+        state.songs = songs || [];
+        state.songOrder = (orderRec && Array.isArray(orderRec.order)) ? orderRec.order : [];
+        const sorted = getSortedSongs();
+        renderSongDropdown();
+        if (sorted.length > 0) {
+          await selectSong(sorted[0].id);
+          hideWelcome();
+        } else {
+          state.currentSongId = null;
+          state.tracks = [];
+          renderMixerAndTimeline();
+          showWelcome();
+        }
+      }
+
+      // ============================================================
+      // 6. SONG & TRACK MANAGEMENT
+      // ============================================================
+      function renderSongDropdown() {
+        const sorted = getSortedSongs();
+        dom.songSelect.innerHTML = '';
+        if (sorted.length === 0) {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.textContent = 'No Songs';
+          dom.songSelect.appendChild(opt);
+          dom.bpmBadge.textContent = '120 BPM';
+          dom.offsetBadge.textContent = '0ms';
+          return;
+        }
+        for (const s of sorted) {
+          const opt = document.createElement('option');
+          opt.value = s.id;
+          opt.textContent = s.title;
+          if (s.id === state.currentSongId) opt.selected = true;
+          dom.songSelect.appendChild(opt);
+        }
+        const cur = getCurrentSong();
+        if (cur) {
+          dom.bpmBadge.textContent = `${cur.bpm || 120} BPM`;
+          dom.offsetBadge.textContent = `${cur.offsetMs || 0}ms`;
+        }
+      }
+
+      async function selectSong(songId, onProgress = null) {
+        stopPlayback();
+        state.currentSongId = songId;
+        state.playheadSec = 0;
+        state.scrollX = 0;
+        const song = getCurrentSong();
+        if (!song) {
+          state.tracks = [];
+          renderSongDropdown();
+          renderMixerAndTimeline();
+          return;
+        }
+        renderSongDropdown();
+
+        // Fast path: reuse already decoded buffers from memory cache
+        if (decodedSongCache.has(song.id) && !onProgress) {
+          const cached = decodedSongCache.get(song.id);
+          // Refresh LRU order
+          decodedSongCache.delete(song.id);
+          decodedSongCache.set(song.id, cached);
+          // Sync latest track metadata (mute/solo/vol/pan/order)
+          const metaList = Array.isArray(song.trackMeta) ? song.trackMeta : [];
+          const byId = new Map(cached.tracks.map((t) => [t.id, t]));
+          state.tracks = metaList.map((m) => {
+            const ct = byId.get(m.id);
+            if (!ct) return { ...m, buffer: null, peaks: null };
+            return {
+              ...ct,
+              name: m.name,
+              color: m.color || ct.color,
+              volume: typeof m.volume === 'number' ? m.volume : ct.volume,
+              pan: typeof m.pan === 'number' ? m.pan : ct.pan,
+              mute: !!m.mute,
+              solo: !!m.solo
+            };
+          });
+          state.durationSec = cached.durationSec;
+          renderMixerAndTimeline();
+          setStatus(`Loaded (cached): ${song.title}`);
+          return;
+        }
+
+        const metaList = Array.isArray(song.trackMeta) ? song.trackMeta : [];
+        const ctx = getAudioCtx();
+        const loadedTracks = [];
+        let maxDur = 30;
+        const useInternalProgress = !onProgress && metaList.length > 0;
+        if (useInternalProgress) {
+          setImportProgress(true, `Loading ${song.title}…`, 5);
+        }
+
+        for (let i = 0; i < metaList.length; i++) {
+          if (importCancelled) break;
+          const m = metaList[i];
+          if (onProgress) {
+            onProgress(i, metaList.length, m.name);
+          } else if (useInternalProgress) {
+            setImportProgress(true, `Decoding ${m.name} (${i + 1}/${metaList.length})`, 5 + (i / metaList.length) * 90);
+          }
+          const t = {
+            id: m.id,
+            name: m.name,
+            color: m.color || TRACK_COLORS[loadedTracks.length % TRACK_COLORS.length],
+            volume: typeof m.volume === 'number' ? m.volume : 1,
+            pan: typeof m.pan === 'number' ? m.pan : 0,
+            mute: !!m.mute,
+            solo: !!m.solo,
+            remoteUrl: m.remoteUrl || null,
+            buffer: null,
+            peaks: null
+          };
+          const stemRec = await dbGet('stems', stemKey(song.id, t.id));
+          if (stemRec && stemRec.blob) {
+            try {
+              const ab = await stemRec.blob.arrayBuffer();
+              const buf = await ctx.decodeAudioData(ab.slice(0));
+              t.buffer = buf;
+              t.peaks = computePeaks(buf, 2048);
+              if (buf.duration > maxDur) maxDur = buf.duration;
+            } catch (err) {
+              console.warn('Decode failed for', t.name, err);
+            }
+          }
+          loadedTracks.push(t);
+        }
+
+        if (useInternalProgress) setImportProgress(false);
+        if (importCancelled) {
+          setStatus('Loading cancelled.');
+          return;
+        }
+        state.tracks = loadedTracks;
+        state.durationSec = maxDur;
+
+        // Save into LRU cache for instant switching later
+        if (!state.usingDemoSong) {
+          if (decodedSongCache.size >= MAX_CACHED_SONGS) {
+            const oldestKey = decodedSongCache.keys().next().value;
+            decodedSongCache.delete(oldestKey);
+          }
+          decodedSongCache.set(song.id, { tracks: loadedTracks, durationSec: maxDur });
+        }
+
+        renderMixerAndTimeline();
+        setStatus(`Loaded: ${song.title}`);
+      }
+
+      // Temporary Demo Song for Guided Tour on blank projects
+      function loadDemoSongForTour() {
+        if (state.songs.length > 0 && !state.usingDemoSong) return;
+        state.usingDemoSong = true;
+        const demoId = '__tour_demo__';
+        const makePeaks = (freq, amp) => {
+          const arr = new Float32Array(2048);
+          for (let i = 0; i < arr.length; i++) {
+            const env = 0.25 + 0.75 * Math.abs(Math.sin((i / arr.length) * Math.PI * freq));
+            arr[i] = Math.min(1, env * amp * (0.65 + 0.35 * Math.sin(i * 1.7)));
+          }
+          return arr;
+        };
+        state.songs = [{ id: demoId, title: 'Demo Song (Tour)', bpm: 128, offsetMs: 0, trackMeta: [] }];
+        state.currentSongId = demoId;
+        state.durationSec = 60;
+        state.tracks = [
+          { id: 'd1', name: 'Click', color: '#38bdf8', volume: 0.7, pan: -0.2, mute: false, solo: false, buffer: null, peaks: makePeaks(64, 0.9) },
+          { id: 'd2', name: 'Kick', color: '#f43f5e', volume: 1.0, pan: 0, mute: false, solo: false, buffer: null, peaks: makePeaks(32, 0.95) },
+          { id: 'd3', name: 'Bass', color: '#10b981', volume: 0.85, pan: 0, mute: false, solo: false, buffer: null, peaks: makePeaks(16, 0.8) },
+          { id: 'd4', name: 'Vox', color: '#a855f7', volume: 0.9, pan: 0.15, mute: false, solo: false, buffer: null, peaks: makePeaks(12, 0.75) }
+        ];
+        renderSongDropdown();
+        renderMixerAndTimeline();
+      }
+
+      function clearDemoSongIfNeeded() {
+        if (!state.usingDemoSong) return;
+        state.usingDemoSong = false;
+        state.songs = state.songs.filter((s) => s.id !== '__tour_demo__');
+        state.currentSongId = null;
+        state.tracks = [];
+        renderSongDropdown();
+        renderMixerAndTimeline();
+      }
+
+      // ============================================================
+      // 7. MIXER & TIMELINE RENDERING
+      // ============================================================
+      function isTrackAudible(track) {
+        const anySolo = state.tracks.some((t) => t.solo);
+        if (anySolo) return !!track.solo;
+        return !track.mute;
+      }
+
+      function renderMixerAndTimeline() {
+        const hasSong = !!getCurrentSong();
+        dom.emptyTimeline.classList.toggle('hidden', hasSong && state.tracks.length > 0);
+        dom.playheadLine.classList.toggle('hidden', !hasSong);
+
+        // Render Track Headers
+        dom.trackHeaders.innerHTML = '';
+        state.tracks.forEach((track, idx) => {
+          const row = document.createElement('div');
+          row.className = 'flex flex-col justify-between px-2 py-1.5 bg-surface-900 hover:bg-surface-850 transition relative';
+          row.style.height = `${TRACK_HEIGHT}px`;
+          row.draggable = false;
+
+          // Only enable dragging via the handle
+          row.addEventListener('dragstart', (e) => {
+            if (!row.draggable) { e.preventDefault(); return; }
+            state.dragTrackIndex = idx;
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', String(idx));
+            row.classList.add('opacity-50');
+          });
+          row.addEventListener('dragend', () => {
+            row.draggable = false;
+            state.dragTrackIndex = null;
+            row.classList.remove('opacity-50');
+          });
+          row.addEventListener('dragover', (e) => {
+            if (state.dragTrackIndex === null) return;
+            e.preventDefault();
+            row.classList.add('border-t-2', 'border-sky-400');
+          });
+          row.addEventListener('dragleave', () => {
+            row.classList.remove('border-t-2', 'border-sky-400');
+          });
+          row.addEventListener('drop', async (e) => {
+            row.classList.remove('border-t-2', 'border-sky-400');
+            if (state.dragTrackIndex === null || state.dragTrackIndex === idx) return;
+            e.preventDefault();
+            const moved = state.tracks.splice(state.dragTrackIndex, 1)[0];
+            state.tracks.splice(idx, 0, moved);
+            state.dragTrackIndex = null;
+            await persistSongMeta();
+            renderMixerAndTimeline();
+          });
+
+          const topLine = document.createElement('div');
+          topLine.className = 'flex items-center gap-1.5 min-w-0';
+
+          const handle = document.createElement('span');
+          handle.className = 'cursor-grab active:cursor-grabbing text-gray-500 hover:text-gray-200 text-xs px-0.5 select-none shrink-0';
+          handle.textContent = '⋮⋮';
+          handle.title = 'Drag to reorder';
+          handle.addEventListener('pointerdown', () => { row.draggable = true; });
+          handle.addEventListener('pointerup', () => { row.draggable = false; });
+
+          const swatch = document.createElement('span');
+          swatch.className = 'w-2 h-2 rounded-full shrink-0';
+          swatch.style.backgroundColor = track.color;
+
+          const nameBtn = document.createElement('button');
+          nameBtn.className = 'text-xs font-medium text-gray-100 truncate flex-1 text-left hover:text-sky-300';
+          nameBtn.textContent = track.name;
+          nameBtn.addEventListener('click', async () => {
+            const val = await openInputModal('Rename Track', track.name);
+            if (val && val.trim()) {
+              track.name = val.trim();
+              await persistSongMeta();
+              renderMixerAndTimeline();
+            }
+          });
+
+          const muteBtn = document.createElement('button');
+          muteBtn.className = `w-5 h-5 rounded text-[10px] font-bold transition ${track.mute ? 'bg-amber-500 text-black' : 'bg-surface-800 text-gray-400 hover:text-white'}`;
+          muteBtn.textContent = 'M';
+          muteBtn.addEventListener('click', async () => {
+            track.mute = !track.mute;
+            applyLiveMixerGains();
+            await persistSongMeta();
+            renderMixerAndTimeline();
+          });
+
+          const soloBtn = document.createElement('button');
+          soloBtn.className = `w-5 h-5 rounded text-[10px] font-bold transition ${track.solo ? 'bg-sky-500 text-black' : 'bg-surface-800 text-gray-400 hover:text-white'}`;
+          soloBtn.textContent = 'S';
+          soloBtn.addEventListener('click', async () => {
+            track.solo = !track.solo;
+            applyLiveMixerGains();
+            await persistSongMeta();
+            renderMixerAndTimeline();
+          });
+
+          const delBtn = document.createElement('button');
+          delBtn.className = 'w-4 h-5 text-gray-500 hover:text-rose-400 text-xs leading-none';
+          delBtn.textContent = '×';
+          delBtn.addEventListener('click', async () => {
+            const song = getCurrentSong();
+            state.tracks.splice(idx, 1);
+            if (song && !state.usingDemoSong) {
+              await dbDelete('stems', stemKey(song.id, track.id));
+              await persistSongMeta();
+            }
+            renderMixerAndTimeline();
+          });
+
+          topLine.append(handle, swatch, nameBtn, muteBtn, soloBtn, delBtn);
+
+          // Bottom line: Volume (dB) + Pan
+          const botLine = document.createElement('div');
+          botLine.className = 'flex items-center gap-2 text-[10px] font-mono text-gray-400';
+
+          const volSlider = document.createElement('input');
+          volSlider.type = 'range';
+          volSlider.min = '0';
+          volSlider.max = '1.5';
+          volSlider.step = '0.01';
+          volSlider.value = String(track.volume);
+          volSlider.className = 'mixer-slider flex-1 min-w-0';
+
+          const dbLabel = document.createElement('span');
+          dbLabel.className = 'w-9 text-right shrink-0 text-gray-300';
+          dbLabel.textContent = formatDb(track.volume);
+
+          volSlider.addEventListener('input', () => {
+            track.volume = parseFloat(volSlider.value);
+            dbLabel.textContent = formatDb(track.volume);
+            applyLiveMixerGains();
+          });
+          volSlider.addEventListener('change', () => persistSongMeta());
+
+          const panSlider = document.createElement('input');
+          panSlider.type = 'range';
+          panSlider.min = '-1';
+          panSlider.max = '1';
+          panSlider.step = '0.01';
+          panSlider.value = String(track.pan);
+          panSlider.className = 'mixer-slider w-12 shrink-0';
+          panSlider.title = 'Pan';
+          panSlider.addEventListener('input', () => {
+            track.pan = parseFloat(panSlider.value);
+            applyLiveMixerGains();
+          });
+          panSlider.addEventListener('change', () => persistSongMeta());
+
+          botLine.append(volSlider, dbLabel, panSlider);
+          row.append(topLine, botLine);
+          dom.trackHeaders.appendChild(row);
+        });
+
+        // Render Waveform Rows
+        dom.waveformRows.innerHTML = '';
+        state.tracks.forEach((track) => {
+          const wrap = document.createElement('div');
+          wrap.className = 'relative border-b border-surface-800/80 w-full';
+          wrap.style.height = `${TRACK_HEIGHT}px`;
+          const canvas = document.createElement('canvas');
+          canvas.className = 'block w-full h-full';
+          wrap.appendChild(canvas);
+          dom.waveformRows.appendChild(wrap);
+        });
+
+        drawTimeline();
+      }
+
+      function getVisibleWindow() {
+        const total = Math.max(10, state.durationSec);
+        const span = total / state.zoom;
+        let start = state.scrollX;
+        if (start + span > total) start = Math.max(0, total - span);
+        return { start, span, end: start + span, total };
+      }
+
+      function drawTimeline() {
+        const width = dom.timelineScroll.clientWidth || 1;
+        const dpr = window.devicePixelRatio || 1;
+        const song = getCurrentSong();
+        const bpm = song ? (song.bpm || 120) : 120;
+        const offsetSec = song ? ((song.offsetMs || 0) / 1000) : 0;
+        const barSec = (60 / bpm) * 4;
+        const { start, span } = getVisibleWindow();
+
+        // Ruler
+        const rCanvas = dom.rulerCanvas;
+        rCanvas.width = width * dpr;
+        rCanvas.height = 36 * dpr;
+        const rCtx = rCanvas.getContext('2d');
+        rCtx.scale(dpr, dpr);
+        rCtx.clearRect(0, 0, width, 36);
+        rCtx.fillStyle = '#151820';
+        rCtx.fillRect(0, 0, width, 36);
+
+        const firstBar = Math.floor((start - offsetSec) / barSec);
+        const lastBar = Math.ceil((start + span - offsetSec) / barSec);
+        const pxPerBar = (barSec / span) * width;
+        const step = pxPerBar > 44 ? 1 : pxPerBar > 22 ? 2 : pxPerBar > 11 ? 4 : 8;
+        const beatSec = barSec / 4;
+        const subdiv = state.gridSubdiv || 0;
+        const pxPerBeat = (beatSec / span) * width;
+        const pxPerSub = subdiv > 0 ? pxPerBeat / subdiv : 0;
+
+        rCtx.font = 'bold 11px Inter, sans-serif';
+        for (let b = Math.max(0, firstBar); b <= lastBar; b++) {
+          const t = offsetSec + b * barSec;
+          const x = ((t - start) / span) * width;
+          if (x >= -10 && x <= width + 10) {
+            const isLabel = b % step === 0;
+            rCtx.strokeStyle = isLabel ? '#cbd5e1' : '#475569';
+            rCtx.lineWidth = isLabel ? 1.5 : 1;
+            rCtx.beginPath();
+            rCtx.moveTo(x, isLabel ? 6 : 18);
+            rCtx.lineTo(x, 36);
+            rCtx.stroke();
+            if (isLabel) {
+              rCtx.fillStyle = '#e2e8f0';
+              rCtx.fillText(String(b + 1), x + 5, 17);
+            }
+          }
+          // Ruler beat & subdivision ticks
+          if (subdiv > 0 && pxPerBeat >= 14) {
+            const totalSub = 4 * subdiv;
+            for (let s = 1; s < totalSub; s++) {
+              const isBeat = s % subdiv === 0;
+              if (!isBeat && pxPerSub < 6) continue;
+              const sx = ((t + (s * beatSec) / subdiv - start) / span) * width;
+              if (sx < -4 || sx > width + 4) continue;
+              rCtx.strokeStyle = isBeat ? '#64748b' : '#334155';
+              rCtx.lineWidth = 1;
+              rCtx.beginPath();
+              rCtx.moveTo(sx, isBeat ? 22 : 28);
+              rCtx.lineTo(sx, 36);
+              rCtx.stroke();
+            }
+          }
+        }
+        rCtx.lineWidth = 1;
+
+        // Waveforms
+        const canvases = dom.waveformRows.querySelectorAll('canvas');
+        canvases.forEach((canvas, idx) => {
+          const track = state.tracks[idx];
+          if (!track) return;
+          canvas.width = width * dpr;
+          canvas.height = TRACK_HEIGHT * dpr;
+          const ctx = canvas.getContext('2d');
+          ctx.scale(dpr, dpr);
+          ctx.clearRect(0, 0, width, TRACK_HEIGHT);
+
+          // Stronger Bar / Beat / Subdivision Grid Lines
+          for (let b = Math.max(0, firstBar); b <= lastBar; b++) {
+            const barTime = offsetSec + b * barSec;
+            const bx = ((barTime - start) / span) * width;
+            if (bx >= -4 && bx <= width + 4) {
+              const isMajor = b % step === 0;
+              ctx.strokeStyle = isMajor ? 'rgba(226, 232, 240, 0.32)' : 'rgba(148, 163, 184, 0.14)';
+              ctx.lineWidth = isMajor ? 1.5 : 1;
+              ctx.beginPath();
+              ctx.moveTo(bx, 0);
+              ctx.lineTo(bx, TRACK_HEIGHT);
+              ctx.stroke();
+            }
+            if (subdiv > 0 && pxPerBeat >= 14) {
+              const totalSub = 4 * subdiv;
+              for (let s = 1; s < totalSub; s++) {
+                const isBeat = s % subdiv === 0;
+                if (!isBeat && pxPerSub < 6) continue;
+                const sx = ((barTime + (s * beatSec) / subdiv - start) / span) * width;
+                if (sx < -4 || sx > width + 4) continue;
+                ctx.strokeStyle = isBeat ? 'rgba(148, 163, 184, 0.16)' : 'rgba(148, 163, 184, 0.08)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(sx, 0);
+                ctx.lineTo(sx, TRACK_HEIGHT);
+                ctx.stroke();
+              }
+            }
+          }
+          ctx.lineWidth = 1;
+
+          if (!track.peaks) return;
+          const audible = isTrackAudible(track);
+          ctx.fillStyle = track.color;
+          ctx.globalAlpha = audible ? 0.85 : 0.22;
+          const mid = TRACK_HEIGHT / 2;
+          const dur = track.buffer ? track.buffer.duration : state.durationSec;
+          const n = track.peaks.length;
+          for (let px = 0; px < width; px += 2) {
+            const t = start + (px / width) * span;
+            if (t < 0 || t > dur) continue;
+            const i = Math.min(n - 1, Math.floor((t / dur) * n));
+            const h = Math.max(1, track.peaks[i] * (TRACK_HEIGHT * 0.44));
+            ctx.fillRect(px, mid - h, 1.5, h * 2);
+          }
+          ctx.globalAlpha = 1;
+        });
+
+        updatePlayheadUI();
+      }
+
+      function updatePlayheadUI() {
+        const width = dom.timelineScroll.clientWidth || 1;
+        const { start, span } = getVisibleWindow();
+        const x = ((state.playheadSec - start) / span) * width;
+        if (x >= 0 && x <= width) {
+          dom.playheadLine.style.left = `${x}px`;
+          dom.playheadLine.classList.remove('hidden');
+        } else {
+          dom.playheadLine.classList.add('hidden');
+        }
+        const song = getCurrentSong();
+        const bpm = song ? (song.bpm || 120) : 120;
+        const offsetSec = song ? ((song.offsetMs || 0) / 1000) : 0;
+        const beatSec = 60 / bpm;
+        const beats = Math.max(0, (state.playheadSec - offsetSec) / beatSec);
+        const bar = Math.floor(beats / 4) + 1;
+        const beat = (Math.floor(beats) % 4) + 1;
+        const sub = Math.floor((beats % 1) * 4) + 1;
+        dom.timeReadout.textContent = `${bar}.${beat}.${sub} | ${formatTime(state.playheadSec)}`;
+      }
+
+      // ============================================================
+      // 8. PLAYBACK ENGINE
+      // ============================================================
+      function applyLiveMixerGains() {
+        for (const node of state.activeSources) {
+          const track = state.tracks.find((t) => t.id === node.trackId);
+          if (!track) continue;
+          const g = isTrackAudible(track) ? track.volume : 0;
+          node.gain.gain.setTargetAtTime(g, getAudioCtx().currentTime, 0.015);
+          if (node.pan) node.pan.pan.setTargetAtTime(track.pan, getAudioCtx().currentTime, 0.015);
+        }
+      }
+
+      let rafId = null;
+      function playbackLoop() {
+        if (!state.isPlaying) return;
+        const ctx = getAudioCtx();
+        state.playheadSec = state.playStartOffsetSec + (ctx.currentTime - state.playStartCtxTime);
+        if (state.playheadSec >= state.durationSec) {
+          stopPlayback();
+          state.playheadSec = 0;
+          drawTimeline();
+          return;
+        }
+        if (state.follow) {
+          const { span, total } = getVisibleWindow();
+          state.scrollX = Math.max(0, Math.min(total - span, state.playheadSec - span / 2));
+          drawTimeline();
+        } else {
+          updatePlayheadUI();
+        }
+        rafId = requestAnimationFrame(playbackLoop);
+      }
+
+      async function startPlayback() {
+        if (state.tracks.length === 0) return;
+        const ctx = getAudioCtx();
+        if (ctx.state === 'suspended') await ctx.resume();
+        stopActiveNodes();
+        state.isPlaying = true;
+        state.playStartCtxTime = ctx.currentTime;
+        state.playStartOffsetSec = state.playheadSec;
+        for (const track of state.tracks) {
+          if (!track.buffer) continue;
+          if (state.playheadSec >= track.buffer.duration) continue;
+          const src = ctx.createBufferSource();
+          src.buffer = track.buffer;
+          const gain = ctx.createGain();
+          gain.gain.value = isTrackAudible(track) ? track.volume : 0;
+          const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+          if (pan) {
+            pan.pan.value = track.pan;
+            src.connect(gain).connect(pan).connect(ctx.destination);
+          } else {
+            src.connect(gain).connect(ctx.destination);
+          }
+          src.start(0, Math.max(0, state.playheadSec));
+          state.activeSources.push({ trackId: track.id, src, gain, pan });
+        }
+        dom.playIcon.textContent = '⏸';
+        dom.playLabel.textContent = 'Pause';
+        rafId = requestAnimationFrame(playbackLoop);
+      }
+
+      function stopActiveNodes() {
+        for (const n of state.activeSources) {
+          try { n.src.stop(); } catch (_) {}
+        }
+        state.activeSources = [];
+      }
+
+      function stopPlayback() {
+        state.isPlaying = false;
+        if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+        stopActiveNodes();
+        dom.playIcon.textContent = '▶';
+        dom.playLabel.textContent = 'Play';
+      }
+
+      // ============================================================
+      // 9. DRAG & DROP IMPORT (MULTI-FOLDER + BUNDLES)
+      // ============================================================
+      function isFileDrag(e) {
+        return e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+      }
+
+      async function readAllEntries(dirReader) {
+        const out = [];
+        while (true) {
+          const batch = await new Promise((resolve) => dirReader.readEntries(resolve, () => resolve([])));
+          if (!batch || batch.length === 0) break;
+          out.push(...batch);
+        }
+        return out;
+      }
+
+      async function collectDroppedGroups(dataTransfer) {
+        const items = Array.from(dataTransfer.items || []);
+        const entries = [];
+        const fallbackFiles = [];
+
+        // IMPORTANT: Call webkitGetAsEntry() synchronously before any `await`,
+        // because browsers clear DataTransferItemList across async boundaries.
+        for (const item of items) {
+          const entry = item.webkitGetAsEntry ? item.webkitGetAsEntry() : null;
+          if (entry) {
+            entries.push(entry);
+          } else {
+            const f = item.getAsFile && item.getAsFile();
+            if (f) fallbackFiles.push(f);
+          }
+        }
+
+        const groups = []; // { folderName, files: File[] }
+        const looseFiles = [...fallbackFiles];
+
+        const isAudio = (f) => /\.(mp3|wav|m4a|ogg|flac|aac)$/i.test(f.name);
+        const isZip = (f) => /\.zip$/i.test(f.name);
+
+        const traverseDir = async (entry, groupFiles) => {
+          const children = await readAllEntries(entry.createReader());
+          for (const ent of children) {
+            if (ent.isFile) {
+              const f = await new Promise((res) => ent.file(res, () => res(null)));
+              if (f && isAudio(f)) groupFiles.push(f);
+            } else if (ent.isDirectory) {
+              await traverseDir(ent, groupFiles);
+            }
+          }
+        };
+
+        for (const entry of entries) {
+          if (entry.isDirectory) {
+            const files = [];
+            await traverseDir(entry, files);
+            if (files.length > 0) groups.push({ folderName: entry.name, files });
+          } else if (entry.isFile) {
+            const f = await new Promise((res) => entry.file(res, () => res(null)));
+            if (f) {
+              if (isZip(f)) return { zipFile: f, groups: [] };
+              if (isAudio(f)) looseFiles.push(f);
+            }
+          }
+        }
+        if (looseFiles.length > 0) {
+          const zip = looseFiles.find(isZip);
+          if (zip) return { zipFile: zip, groups: [] };
+          groups.push({ folderName: 'Imported Song', files: looseFiles.filter(isAudio) });
+        }
+        return { zipFile: null, groups };
+      }
+
+      async function importSongGroups(groups) {
+        if (!groups.length) return;
+        importCancelled = false;
+        clearDemoSongIfNeeded();
+        hideWelcome();
+        const totalFiles = groups.reduce((acc, g) => acc + g.files.length, 0) || 1;
+        let done = 0;
+        let lastSongId = null;
+        setImportProgress(true, 'Starting import…', 0);
+
+        for (const g of groups) {
+          if (importCancelled) break;
+          const { title, bpm } = parseFolderMeta(g.folderName);
+          const songId = uid('song');
+          const trackMeta = [];
+          const sortedFiles = [...g.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+
+          for (let i = 0; i < sortedFiles.length; i++) {
+            if (importCancelled) break;
+            const file = sortedFiles[i];
+            setImportProgress(true, `${title} — ${file.name}`, (done / totalFiles) * 70);
+            const tId = uid('trk');
+            const name = matchTrackName(file.name);
+            trackMeta.push({
+              id: tId,
+              name,
+              color: TRACK_COLORS[i % TRACK_COLORS.length],
+              volume: 1,
+              pan: 0,
+              mute: false,
+              solo: false,
+              remoteUrl: null
+            });
+            await dbPut('stems', { key: stemKey(songId, tId), blob: file, name: file.name });
+            done++;
+          }
+
+          if (importCancelled) break;
+          const songObj = { id: songId, title, bpm, offsetMs: 0, trackMeta };
+          await dbPut('songs', songObj);
+          state.songs.push(songObj);
+          lastSongId = songId;
+        }
+
+        if (importCancelled) {
+          setImportProgress(false);
+          renderSongDropdown();
+          setStatus('Import cancelled.');
+          return;
+        }
+
+        renderSongDropdown();
+        if (lastSongId) {
+          await selectSong(lastSongId, (idx, total, name) => {
+            const pct = 70 + ((idx / Math.max(1, total)) * 30);
+            setImportProgress(true, `Decoding waveform: ${name} (${idx + 1}/${total})`, pct);
+          });
+        }
+        setImportProgress(false);
+        setStatus(`Imported ${groups.length} song(s) locally.`);
+      }
+
+      // Global Drag & Drop Listeners
+      let dragDepth = 0;
+      window.addEventListener('dragenter', (e) => {
+        if (!isFileDrag(e)) return;
+        e.preventDefault();
+        dragDepth++;
+        dom.dropOverlay.classList.remove('hidden');
+      });
+      window.addEventListener('dragover', (e) => {
+        if (!isFileDrag(e)) return;
+        e.preventDefault();
+      });
+      window.addEventListener('dragleave', () => {
+        if (dragDepth > 0) dragDepth--;
+        if (dragDepth === 0) dom.dropOverlay.classList.add('hidden');
+      });
+      window.addEventListener('dragend', () => {
+        dragDepth = 0;
+        dom.dropOverlay.classList.add('hidden');
+      });
+      window.addEventListener('drop', async (e) => {
+        if (!isFileDrag(e)) return;
+        e.preventDefault();
+        dragDepth = 0;
+        dom.dropOverlay.classList.add('hidden');
+        try {
+          const { zipFile, groups } = await collectDroppedGroups(e.dataTransfer);
+          if (zipFile) {
+            await importProjectBundle(zipFile);
+          } else if (groups.length > 0) {
+            await importSongGroups(groups);
+          }
+        } catch (err) {
+          setImportProgress(false);
+          setStatus(`Import failed: ${err.message}`);
+        }
+      });
+
+      // ============================================================
+      // 10. .BANDCHECK.ZIP EXPORT / IMPORT
+      // ============================================================
+      async function exportProjectBundle() {
+        if (state.songs.length === 0 || state.usingDemoSong) {
+          setStatus('No local songs to export.');
+          return;
+        }
+        if (!window.JSZip) { setStatus('JSZip not loaded.'); return; }
+        const zip = new JSZip();
+        const manifest = { version: 1, songOrder: state.songOrder, songs: [] };
+        setStatus('Packaging .bandcheck.zip…');
+
+        for (const s of state.songs) {
+          const dbSong = (await dbGet('songs', s.id)) || s;
+          const trackMeta = Array.isArray(dbSong.trackMeta) ? dbSong.trackMeta : [];
+          manifest.songs.push({
+            id: dbSong.id,
+            title: dbSong.title,
+            bpm: dbSong.bpm,
+            offsetMs: dbSong.offsetMs || 0,
+            trackMeta
+          });
+          for (const tm of trackMeta) {
+            const stem = await dbGet('stems', stemKey(dbSong.id, tm.id));
+            if (stem && stem.blob) {
+              const ext = (stem.name && stem.name.includes('.')) ? stem.name.split('.').pop() : 'mp3';
+              zip.file(`stems/${dbSong.id}/${tm.id}.${ext}`, stem.blob);
+            }
+          }
+        }
+        zip.file('project.json', JSON.stringify(manifest, null, 2));
+        const blob = await zip.generateAsync({ type: 'blob' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `bandcheck-project.bandcheck.zip`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        setStatus('Exported bandcheck-project.bandcheck.zip');
+      }
+
+      async function importProjectBundle(file) {
+        if (!window.JSZip) { setStatus('JSZip not loaded.'); return; }
+        importCancelled = false;
+        clearDemoSongIfNeeded();
+        hideWelcome();
+        setImportProgress(true, 'Reading bundle…', 10);
+        const zip = await JSZip.loadAsync(file);
+        const projFile = zip.file('project.json');
+        if (!projFile) {
+          setImportProgress(false);
+          setStatus('Invalid bundle: missing project.json');
+          return;
+        }
+        const manifest = JSON.parse(await projFile.async('string'));
+        const songs = manifest.songs || [];
+        let lastSongId = null;
+
+        for (let i = 0; i < songs.length; i++) {
+          if (importCancelled) break;
+          const s = songs[i];
+          setImportProgress(true, `Importing ${s.title}…`, 10 + ((i / Math.max(1, songs.length)) * 60));
+          await dbPut('songs', s);
+          const idx = state.songs.findIndex((x) => x.id === s.id);
+          if (idx >= 0) state.songs[idx] = s; else state.songs.push(s);
+          lastSongId = s.id;
+
+          for (const tm of (s.trackMeta || [])) {
+            if (importCancelled) break;
+            const matches = zip.file(new RegExp(`^stems/${s.id}/${tm.id}\\.`));
+            if (matches.length > 0) {
+              const blob = await matches[0].async('blob');
+              await dbPut('stems', { key: stemKey(s.id, tm.id), blob, name: matches[0].name });
+            }
+          }
+        }
+        if (importCancelled) {
+          setImportProgress(false);
+          renderSongDropdown();
+          setStatus('Bundle import cancelled.');
+          return;
+        }
+        if (Array.isArray(manifest.songOrder)) {
+          state.songOrder = manifest.songOrder;
+          await persistSongOrder();
+        }
+        renderSongDropdown();
+        if (lastSongId) {
+          await selectSong(lastSongId, (idx, total, name) => {
+            const pct = 70 + ((idx / Math.max(1, total)) * 30);
+            setImportProgress(true, `Decoding waveform: ${name} (${idx + 1}/${total})`, pct);
+          });
+        }
+        setImportProgress(false);
+        setStatus(`Imported ${songs.length} song(s) from bundle.`);
+      }
+
+      // ============================================================
+      // 11. BOUNCE (OFFLINE RENDER -> WAV / MP3)
+      // ============================================================
+      function updateBounceQualityOptions() {
+        const fmt = dom.bounceFormat.value;
+        dom.bounceQuality.innerHTML = fmt === 'mp3'
+          ? '<option value="128">128 kbps (Portable)</option><option value="192" selected>192 kbps (Balanced)</option><option value="320">320 kbps (High)</option>'
+          : '<option value="22050">16-bit / 22.05 kHz (Portable)</option><option value="44100" selected>16-bit / 44.1 kHz (Standard)</option><option value="48000">24-bit / 48 kHz (High)</option>';
+      }
+      dom.bounceFormat.addEventListener('change', updateBounceQualityOptions);
+
+      function audioBufferToWavBlob(buffer, sampleRate, bitDepth = 16) {
+        const numCh = Math.min(2, buffer.numberOfChannels);
+        const bytesPerSample = bitDepth / 8;
+        const dataLen = buffer.length * numCh * bytesPerSample;
+        const ab = new ArrayBuffer(44 + dataLen);
+        const view = new DataView(ab);
+        const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+        writeStr(0, 'RIFF');
+        view.setUint32(4, 36 + dataLen, true);
+        writeStr(8, 'WAVE');
+        writeStr(12, 'fmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, numCh, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * numCh * bytesPerSample, true);
+        view.setUint16(32, numCh * bytesPerSample, true);
+        view.setUint16(34, bitDepth, true);
+        writeStr(36, 'data');
+        view.setUint32(40, dataLen, true);
+
+        const chData = [];
+        for (let c = 0; c < numCh; c++) chData.push(buffer.getChannelData(c));
+        let offset = 44;
+        for (let i = 0; i < buffer.length; i++) {
+          for (let c = 0; c < numCh; c++) {
+            const s = Math.max(-1, Math.min(1, chData[c][i]));
+            if (bitDepth === 24) {
+              const v = Math.round(s * 8388607);
+              view.setUint8(offset, v & 0xff);
+              view.setUint8(offset + 1, (v >> 8) & 0xff);
+              view.setUint8(offset + 2, (v >> 16) & 0xff);
+              offset += 3;
+            } else {
+              view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+              offset += 2;
+            }
+          }
+        }
+        return new Blob([ab], { type: 'audio/wav' });
+      }
+
+      async function runBounce() {
+        const song = getCurrentSong();
+        const audibleTracks = state.tracks.filter((t) => t.buffer && isTrackAudible(t));
+        if (!song || audibleTracks.length === 0) {
+          setStatus('No audible tracks with audio to bounce.');
+          return;
+        }
+        stopPlayback();
+        const fmt = dom.bounceFormat.value;
+        const qual = parseInt(dom.bounceQuality.value, 10);
+        const sr = fmt === 'wav' ? qual : 44100;
+        const dur = Math.max(...audibleTracks.map((t) => t.buffer.duration));
+        const totalFrames = Math.ceil(dur * sr);
+
+        dom.bounceProgressWrap.classList.remove('hidden');
+        dom.bounceProgressLabel.textContent = 'Rendering mix…';
+        dom.bounceProgressPct.textContent = '15%';
+        dom.bounceProgressBar.style.width = '15%';
+        dom.startBounceBtn.disabled = true;
+
+        try {
+          const off = new OfflineAudioContext(2, totalFrames, sr);
+          for (const t of audibleTracks) {
+            const src = off.createBufferSource();
+            src.buffer = t.buffer;
+            const gain = off.createGain();
+            gain.gain.setValueAtTime(t.volume, 0);
+            const pan = off.createStereoPanner();
+            pan.pan.setValueAtTime(t.pan, 0);
+            src.connect(gain).connect(pan).connect(off.destination);
+            src.start(0);
+          }
+          const rendered = await off.startRendering();
+          dom.bounceProgressLabel.textContent = fmt === 'mp3' ? 'Encoding MP3…' : 'Writing WAV…';
+          dom.bounceProgressPct.textContent = '50%';
+          dom.bounceProgressBar.style.width = '50%';
+
+          let blob;
+          if (fmt === 'wav') {
+            blob = audioBufferToWavBlob(rendered, sr, sr === 48000 ? 24 : 16);
+          } else {
+            const encoder = new lamejs.Mp3Encoder(2, rendered.sampleRate, qual);
+            const left = rendered.getChannelData(0);
+            const right = rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : left;
+            const toInt16 = (arr) => {
+              const out = new Int16Array(arr.length);
+              for (let i = 0; i < arr.length; i++) {
+                const s = Math.max(-1, Math.min(1, arr[i]));
+                out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+              }
+              return out;
+            };
+            const l16 = toInt16(left);
+            const r16 = toInt16(right);
+            const chunks = [];
+            const block = 1152;
+            for (let i = 0; i < l16.length; i += block * 20) {
+              const end = Math.min(l16.length, i + block * 20);
+              for (let j = i; j < end; j += block) {
+                const buf = encoder.encodeBuffer(l16.subarray(j, j + block), r16.subarray(j, j + block));
+                if (buf.length > 0) chunks.push(buf);
+              }
+              const pct = 50 + ((end / l16.length) * 48);
+              dom.bounceProgressPct.textContent = `${Math.round(pct)}%`;
+              dom.bounceProgressBar.style.width = `${pct}%`;
+              await new Promise((r) => setTimeout(r, 0));
+            }
+            const flush = encoder.flush();
+            if (flush.length > 0) chunks.push(flush);
+            blob = new Blob(chunks, { type: 'audio/mp3' });
+          }
+
+          dom.bounceProgressPct.textContent = '100%';
+          dom.bounceProgressBar.style.width = '100%';
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `${song.title.replace(/[\\/:*?"<>|]/g, '_')}.${fmt}`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+          setStatus(`Bounced ${a.download}`);
+        } finally {
+          dom.startBounceBtn.disabled = false;
+        }
+      }
+
+      // ============================================================
+      // 12. WELCOME, GUIDED TOUR & HOVER TIPS
+      // ============================================================
+      function applyLang() {
+        const dict = I18N[state.lang] || I18N.zh;
+        localStorage.setItem('bandcheck_lang', state.lang);
+        dom.welcomeTitle.textContent = dict.welcomeTitle;
+        dom.welcomeBody.innerHTML = dict.welcomeBody;
+        dom.welcomeTipTitle.textContent = dict.welcomeTipTitle;
+        dom.welcomeTipBody.innerHTML = dict.welcomeTipBody;
+        dom.startTourBtn.textContent = dict.startTour;
+        dom.skipWelcomeBtn.textContent = dict.skipWelcome;
+        dom.welcomeLangBtn.textContent = dict.toggleLabel;
+        dom.tourLangBtn.textContent = dict.toggleLabel;
+        dom.tourBackBtn.textContent = dict.back;
+        if (state.tourActive) renderTourStep();
+      }
+
+      function showWelcome() {
+        applyLang();
+        dom.welcomeModal.classList.remove('hidden');
+      }
+
+      function hideWelcome() {
+        dom.welcomeModal.classList.add('hidden');
+      }
+
+      function clearTourHighlight() {
+        document.querySelectorAll('.tour-highlight').forEach((el) => el.classList.remove('tour-highlight'));
+      }
+
+      function renderTourStep() {
+        const dict = I18N[state.lang] || I18N.zh;
+        const steps = dict.tourSteps;
+        const step = steps[state.tourStep];
+        clearTourHighlight();
+        const target = document.querySelector(step.target);
+        if (target) target.classList.add('tour-highlight');
+        dom.tourStepCount.textContent = `${state.tourStep + 1} / ${steps.length}`;
+        dom.tourStepTitle.textContent = step.title;
+        dom.tourStepBody.innerHTML = step.body;
+        dom.tourBackBtn.disabled = state.tourStep === 0;
+        dom.tourNextBtn.textContent = state.tourStep === steps.length - 1 ? dict.finish : dict.next;
+      }
+
+      function startGuidedTour() {
+        hideWelcome();
+        if (state.songs.length === 0) loadDemoSongForTour();
+        state.tourActive = true;
+        state.tourStep = 0;
+        dom.tourCard.classList.remove('hidden');
+        renderTourStep();
+      }
+
+      function closeGuidedTour() {
+        state.tourActive = false;
+        dom.tourCard.classList.add('hidden');
+        clearTourHighlight();
+        clearDemoSongIfNeeded();
+        if (state.songs.length === 0) showWelcome();
+      }
+
+      dom.welcomeLangBtn.addEventListener('click', () => {
+        state.lang = state.lang === 'zh' ? 'en' : 'zh';
+        applyLang();
+      });
+      dom.tourLangBtn.addEventListener('click', () => {
+        state.lang = state.lang === 'zh' ? 'en' : 'zh';
+        applyLang();
+      });
+      dom.startTourBtn.addEventListener('click', startGuidedTour);
+      // Do NOT dismiss welcome modal on button click; only dragging folder/bundle hides it
+      dom.skipWelcomeBtn.addEventListener('click', () => {
+        dom.welcomeCard.classList.remove('pulse-warn');
+        void dom.welcomeCard.offsetWidth;
+        dom.welcomeCard.classList.add('pulse-warn');
+        setStatus(state.lang === 'zh' ? '請拖曳歌曲資料夾或 .bandcheck.zip 到視窗中開始。' : 'Drag a song folder or .bandcheck.zip bundle into the window to begin.');
+      });
+      dom.closeTourBtn.addEventListener('click', closeGuidedTour);
+      dom.tourBackBtn.addEventListener('click', () => {
+        if (state.tourStep > 0) { state.tourStep--; renderTourStep(); }
+      });
+      dom.tourNextBtn.addEventListener('click', () => {
+        const steps = (I18N[state.lang] || I18N.zh).tourSteps;
+        if (state.tourStep < steps.length - 1) { state.tourStep++; renderTourStep(); }
+        else closeGuidedTour();
+      });
+
+      // Hover Tips Toggle (Default OFF)
+      function updateTipsToggleUI() {
+        dom.tipsToggleBtn.className = state.hoverTipsEnabled
+          ? 'px-2.5 py-1.5 rounded-lg bg-sky-600/25 border border-sky-500/60 text-sky-300 text-xs font-medium transition'
+          : 'px-2.5 py-1.5 rounded-lg bg-surface-850 border border-surface-700 text-gray-400 hover:text-white text-xs font-medium transition';
+        if (!state.hoverTipsEnabled) dom.hoverTipBox.classList.add('hidden');
+      }
+      dom.tipsToggleBtn.addEventListener('click', () => {
+        state.hoverTipsEnabled = !state.hoverTipsEnabled;
+        updateTipsToggleUI();
+      });
+      document.addEventListener('mousemove', (e) => {
+        if (!state.hoverTipsEnabled) return;
+        const el = e.target.closest('[data-tip-key]');
+        if (!el) { dom.hoverTipBox.classList.add('hidden'); return; }
+        const key = el.getAttribute('data-tip-key');
+        const text = (I18N[state.lang] || I18N.zh).tips[key];
+        if (!text) { dom.hoverTipBox.classList.add('hidden'); return; }
+        dom.hoverTipBox.textContent = text;
+        dom.hoverTipBox.classList.remove('hidden');
+        const x = Math.min(window.innerWidth - 275, e.clientX + 12);
+        const y = Math.min(window.innerHeight - 60, e.clientY + 14);
+        dom.hoverTipBox.style.left = `${x}px`;
+        dom.hoverTipBox.style.top = `${y}px`;
+      });
+
+      // ============================================================
+      // 13. UI EVENT WIRING
+      // ============================================================
+      dom.songSelect.addEventListener('change', () => {
+        if (dom.songSelect.value) selectSong(dom.songSelect.value);
+      });
+
+      dom.deleteSongBtn.addEventListener('click', async () => {
+        const song = getCurrentSong();
+        if (!song || state.usingDemoSong) return;
+        stopPlayback();
+        decodedSongCache.delete(song.id);
+        for (const t of state.tracks) {
+          await dbDelete('stems', stemKey(song.id, t.id));
+        }
+        await dbDelete('songs', song.id);
+        state.songs = state.songs.filter((s) => s.id !== song.id);
+        state.songOrder = state.songOrder.filter((id) => id !== song.id);
+        await persistSongOrder();
+        const sorted = getSortedSongs();
+        if (sorted.length > 0) {
+          await selectSong(sorted[0].id);
+        } else {
+          state.currentSongId = null;
+          state.tracks = [];
+          renderSongDropdown();
+          renderMixerAndTimeline();
+          showWelcome();
+        }
+      });
+
+      dom.bpmBadge.addEventListener('click', async () => {
+        const song = getCurrentSong();
+        if (!song) return;
+        const val = await openInputModal('Edit BPM', String(song.bpm || 120));
+        const num = parseFloat(val);
+        if (num >= 40 && num <= 300) {
+          song.bpm = num;
+          dom.bpmBadge.textContent = `${num} BPM`;
+          await persistSongMeta();
+          drawTimeline();
+        }
+      });
+
+      const nudgeOffset = async (delta) => {
+        const song = getCurrentSong();
+        if (!song) return;
+        song.offsetMs = (song.offsetMs || 0) + delta;
+        dom.offsetBadge.textContent = `${song.offsetMs}ms`;
+        await persistSongMeta();
+        drawTimeline();
+      };
+      dom.offsetMinusBtn.addEventListener('click', () => nudgeOffset(-5));
+      dom.offsetPlusBtn.addEventListener('click', () => nudgeOffset(5));
+      dom.offsetBadge.addEventListener('click', async () => {
+        const song = getCurrentSong();
+        if (!song) return;
+        const val = await openInputModal('Grid Offset (ms)', String(song.offsetMs || 0));
+        if (val !== null && val.trim() !== '') {
+          const num = parseInt(val, 10);
+          if (!Number.isNaN(num)) {
+            song.offsetMs = num;
+            dom.offsetBadge.textContent = `${num}ms`;
+            await persistSongMeta();
+            drawTimeline();
+          }
+        }
+      });
+
+      dom.playBtn.addEventListener('click', () => {
+        if (state.isPlaying) stopPlayback();
+        else startPlayback();
+      });
+      dom.stopBtn.addEventListener('click', () => {
+        stopPlayback();
+        state.playheadSec = 0;
+        state.scrollX = 0;
+        drawTimeline();
+      });
+      dom.followBtn.addEventListener('click', () => {
+        state.follow = !state.follow;
+        dom.followBtn.className = state.follow
+          ? 'px-2.5 py-1.5 rounded-lg bg-sky-600/20 border border-sky-500/50 text-sky-300 text-xs font-medium transition'
+          : 'px-2.5 py-1.5 rounded-lg bg-surface-850 border border-surface-700 text-gray-400 text-xs font-medium transition';
+      });
+      dom.gridSubdivSelect.addEventListener('change', () => {
+        state.gridSubdiv = parseInt(dom.gridSubdivSelect.value, 10) || 0;
+        drawTimeline();
+      });
+      dom.zoomSlider.addEventListener('input', () => {
+        const oldSpan = getVisibleWindow().span;
+        state.zoom = parseFloat(dom.zoomSlider.value);
+        dom.zoomLabel.textContent = `${Math.round(state.zoom)}x`;
+        const newSpan = Math.max(10, state.durationSec) / state.zoom;
+        const ratio = (state.playheadSec - state.scrollX) / oldSpan;
+        state.scrollX = Math.max(0, state.playheadSec - ratio * newSpan);
+        drawTimeline();
+      });
+
+      // Dropdown menus
+      dom.projectMenuBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        dom.mixerMenu.classList.add('hidden');
+        dom.projectMenu.classList.toggle('hidden');
+      });
+      dom.mixerMenuBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        dom.projectMenu.classList.add('hidden');
+        dom.mixerMenu.classList.toggle('hidden');
+      });
+      document.addEventListener('click', () => {
+        dom.projectMenu.classList.add('hidden');
+        dom.mixerMenu.classList.add('hidden');
+      });
+
+      dom.exportBundleBtn.addEventListener('click', exportProjectBundle);
+      dom.importBundleBtn.addEventListener('click', () => dom.importBundleInput.click());
+      dom.importBundleInput.addEventListener('change', async () => {
+        const file = dom.importBundleInput.files[0];
+        if (file) await importProjectBundle(file);
+        dom.importBundleInput.value = '';
+      });
+      dom.openTourBtn.addEventListener('click', startGuidedTour);
+
+      dom.addTrackBtn.addEventListener('click', async () => {
+        if (!getCurrentSong()) return;
+        state.tracks.push({
+          id: uid('trk'),
+          name: `Track ${state.tracks.length + 1}`,
+          color: TRACK_COLORS[state.tracks.length % TRACK_COLORS.length],
+          volume: 1,
+          pan: 0,
+          mute: false,
+          solo: false,
+          buffer: null,
+          peaks: null
+        });
+        await persistSongMeta();
+        renderMixerAndTimeline();
+      });
+
+      // Stems Modal
+      dom.openStemsModalBtn.addEventListener('click', () => {
+        const song = getCurrentSong();
+        if (!song) return;
+        dom.stemUploadList.innerHTML = '';
+        state.tracks.forEach((t) => {
+          const row = document.createElement('div');
+          row.className = 'flex items-center justify-between gap-2 p-2 rounded-lg bg-surface-850 border border-surface-700 text-xs';
+          const label = document.createElement('span');
+          label.className = 'truncate font-medium';
+          label.textContent = t.name;
+          const inp = document.createElement('input');
+          inp.type = 'file';
+          inp.accept = 'audio/*';
+          inp.className = 'text-[11px] max-w-[180px]';
+          inp.addEventListener('change', async () => {
+            const f = inp.files[0];
+            if (!f) return;
+            await dbPut('stems', { key: stemKey(song.id, t.id), blob: f, name: f.name });
+            const ab = await f.arrayBuffer();
+            t.buffer = await getAudioCtx().decodeAudioData(ab.slice(0));
+            t.peaks = computePeaks(t.buffer, 2048);
+            if (t.buffer.duration > state.durationSec) state.durationSec = t.buffer.duration;
+            drawTimeline();
+            setStatus(`Loaded ${f.name} → ${t.name}`);
+          });
+          row.append(label, inp);
+          dom.stemUploadList.appendChild(row);
+        });
+        dom.stemsModal.classList.remove('hidden');
+      });
+      dom.closeStemsModal.addEventListener('click', () => dom.stemsModal.classList.add('hidden'));
+
+      // Sync Modal
+      dom.openSyncModalBtn.addEventListener('click', () => dom.syncModal.classList.remove('hidden'));
+      dom.closeSyncModal.addEventListener('click', () => dom.syncModal.classList.add('hidden'));
+      dom.cancelSyncModal.addEventListener('click', () => dom.syncModal.classList.add('hidden'));
+      dom.confirmSyncBtn.addEventListener('click', async () => {
+        const url = dom.manifestUrlInput.value.trim();
+        if (!url) return;
+        try {
+          const res = await fetch(url);
+          const list = await res.json();
+          if (Array.isArray(list)) {
+            clearDemoSongIfNeeded();
+            hideWelcome();
+            for (const item of list) {
+              const trackMeta = Object.entries(item.stems || {}).map(([name, remoteUrl], i) => ({
+                id: uid('trk'),
+                name,
+                color: TRACK_COLORS[i % TRACK_COLORS.length],
+                volume: 1,
+                pan: 0,
+                mute: false,
+                solo: false,
+                remoteUrl
+              }));
+              const songObj = { id: item.id || uid('song'), title: item.title || 'Synced Song', bpm: item.bpm || 120, offsetMs: 0, trackMeta };
+              await dbPut('songs', songObj);
+              if (!state.songs.some((s) => s.id === songObj.id)) state.songs.push(songObj);
+            }
+            renderSongDropdown();
+            dom.syncModal.classList.add('hidden');
+            setStatus(`Synced ${list.length} songs from manifest.`);
+          }
+        } catch (err) {
+          setStatus(`Sync error: ${err.message}`);
+        }
+      });
+
+      // Reorder Songs Modal
+      function renderReorderSongsList() {
+        const sorted = getSortedSongs();
+        dom.reorderSongsList.innerHTML = '';
+        sorted.forEach((s) => {
+          const row = document.createElement('div');
+          row.className = 'flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-850 border border-surface-700 text-xs cursor-grab';
+          row.draggable = true;
+          row.innerHTML = `<span class="text-gray-500">⋮⋮</span><span class="flex-1 truncate">${s.title}</span><span class="font-mono text-gray-400">${s.bpm || 120}</span>`;
+          row.addEventListener('dragstart', () => { state.dragSongId = s.id; row.classList.add('opacity-50'); });
+          row.addEventListener('dragend', () => { state.dragSongId = null; row.classList.remove('opacity-50'); });
+          row.addEventListener('dragover', (e) => { if (state.dragSongId) e.preventDefault(); });
+          row.addEventListener('drop', async (e) => {
+            if (!state.dragSongId || state.dragSongId === s.id) return;
+            e.preventDefault();
+            const ids = getSortedSongs().map((x) => x.id);
+            const from = ids.indexOf(state.dragSongId);
+            const to = ids.indexOf(s.id);
+            const moved = ids.splice(from, 1)[0];
+            ids.splice(to, 0, moved);
+            state.songOrder = ids;
+            await persistSongOrder();
+            renderReorderSongsList();
+            renderSongDropdown();
+          });
+          dom.reorderSongsList.appendChild(row);
+        });
+      }
+      dom.reorderSongsBtn.addEventListener('click', () => {
+        renderReorderSongsList();
+        dom.reorderSongsModal.classList.remove('hidden');
+      });
+      dom.closeReorderSongsModal.addEventListener('click', () => dom.reorderSongsModal.classList.add('hidden'));
+      dom.sortSongsAZBtn.addEventListener('click', async () => {
+        state.songOrder = [];
+        await persistSongOrder();
+        renderReorderSongsList();
+        renderSongDropdown();
+      });
+
+      // Bounce Modal
+      dom.openBounceModalBtn.addEventListener('click', () => {
+        dom.bounceProgressWrap.classList.add('hidden');
+        dom.bounceModal.classList.remove('hidden');
+      });
+      dom.closeBounceModal.addEventListener('click', () => dom.bounceModal.classList.add('hidden'));
+      dom.cancelBounceBtn.addEventListener('click', () => dom.bounceModal.classList.add('hidden'));
+      dom.startBounceBtn.addEventListener('click', runBounce);
+
+      // Ruler scrubbing & zoom
+      let rulerDrag = null;
+      dom.rulerWrap.addEventListener('mousedown', (e) => {
+        const rect = dom.rulerWrap.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const { start, span } = getVisibleWindow();
+        const clickTime = Math.max(0, start + (x / rect.width) * span);
+        state.playheadSec = clickTime;
+        const wasPlaying = state.isPlaying;
+        if (wasPlaying) { stopPlayback(); startPlayback(); } else { updatePlayheadUI(); }
+        rulerDrag = { startX: e.clientX, startY: e.clientY, startScroll: state.scrollX, startZoom: state.zoom };
+      });
+      window.addEventListener('mousemove', (e) => {
+        if (!rulerDrag) return;
+        const dx = e.clientX - rulerDrag.startX;
+        const dy = e.clientY - rulerDrag.startY;
+        const width = dom.rulerWrap.clientWidth || 1;
+        const total = Math.max(10, state.durationSec);
+        state.zoom = Math.max(1, Math.min(128, rulerDrag.startZoom * Math.pow(1.01, dy)));
+        dom.zoomSlider.value = String(state.zoom);
+        dom.zoomLabel.textContent = `${Math.round(state.zoom)}x`;
+        const span = total / state.zoom;
+        state.scrollX = Math.max(0, Math.min(total - span, rulerDrag.startScroll - (dx / width) * span));
+        drawTimeline();
+      });
+      window.addEventListener('mouseup', () => { rulerDrag = null; });
+
+      // Space shortcut
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+          e.preventDefault();
+          if (state.isPlaying) stopPlayback();
+          else startPlayback();
+        }
+      });
+
+      window.addEventListener('resize', drawTimeline);
+
+      // Init
+      updateTipsToggleUI();
+      loadFromIndexedDB();
+    })();
+  </script>
+</body>
+</html>
